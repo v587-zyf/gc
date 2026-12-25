@@ -2,6 +2,7 @@ package mongo
 
 import (
 	"context"
+
 	"github.com/qiniu/qmgo"
 )
 
@@ -21,9 +22,15 @@ func Get() *Mongo {
 }
 
 func DB(dbName string) *qmgo.Database {
-	return defMongo.client.Database(dbName)
+	if defMongo == nil {
+		return nil
+	}
+	return defMongo.DB(dbName)
 }
 
 func Collection(colName string) *qmgo.Collection {
-	return defMongo.db.Collection(colName)
+	if defMongo == nil {
+		return nil
+	}
+	return defMongo.Collection(colName)
 }

@@ -2,6 +2,8 @@ package ws_handler
 
 import (
 	"context"
+	"sync"
+
 	"github.com/v587-zyf/gc/gcnet/ws_session"
 	"github.com/v587-zyf/gc/iface"
 )
@@ -16,6 +18,7 @@ type WsHandler struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
+	mu       sync.RWMutex
 	handlers map[uint32]*WsHandlerUnit
 }
 
@@ -27,38 +30,51 @@ func NewWsHandler() *WsHandler {
 }
 
 func (h *WsHandler) Init(ctx context.Context, option ...any) (err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	h.ctx, h.cancel = context.WithCancel(ctx)
 
 	for _, opt := range option {
-		opt.(Option)(h.options)
+		switch o := opt.(type) {
+		case Option:
+			o(h.options)
+		case func(*WsHandlerOption):
+			o(h.options)
+		}
 	}
 
 	return nil
 }
 
 func (h *WsHandler) Name() string {
-	name := ""
-	if h.options.name != "" {
-		name = h.options.name
+	if h.options != nil {
+		return h.options.name
 	}
-	return name
+	return ""
 }
 
 func (h *WsHandler) Register(msgID uint32, handler ws_session.Recv) {
+	h.mu.Lock()
 	h.handlers[msgID] = &WsHandlerUnit{
 		msgID:   msgID,
 		handler: handler,
 	}
+	h.mu.Unlock()
 }
 
 func (h *WsHandler) GetHandler(msgID uint32) ws_session.Recv {
-	if h, ok := h.handlers[msgID]; ok {
-		return h.handler
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if unit, ok := h.handlers[msgID]; ok {
+		return unit.handler
 	}
 	return nil
 }
 
 func (h *WsHandler) HasHandler(msgID uint32) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
 	_, ok := h.handlers[msgID]
 	return ok
 }

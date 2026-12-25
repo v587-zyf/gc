@@ -1,8 +1,9 @@
 package grpc_server_stream_mgr
 
 import (
-	"google.golang.org/grpc"
 	"sync"
+
+	"google.golang.org/grpc"
 )
 
 type GrpcServerStreamMgr struct {
@@ -23,7 +24,12 @@ var _ GrpcServerStreamMgr
 
 func (g *GrpcServerStreamMgr) Init(option ...any) (err error) {
 	for _, opt := range option {
-		opt.(Option)(g.options)
+		switch o := opt.(type) {
+		case Option:
+			o(g.options)
+		case func(*GrpcOption):
+			o(g.options)
+		}
 	}
 
 	return nil
@@ -45,22 +51,35 @@ func (g *GrpcServerStreamMgr) Del(st int32, id uint64) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
-	if _, ok := g.streams[st]; ok {
-		delete(g.streams[st], id)
+	if m, ok := g.streams[st]; ok {
+		delete(m, id)
+		if len(m) == 0 {
+			delete(g.streams, st)
+		}
 	}
 }
 
+// GetStreamByType 返回该类型的副本快照，避免调用方遍历时与 Add/Del 竞态。
 func (g *GrpcServerStreamMgr) GetStreamByType(st int32) map[uint64]grpc.ServerStream {
-	return g.streams[st]
-}
+	g.mu.Lock()
+	defer g.mu.Unlock()
 
-func (g *GrpcServerStreamMgr) RandStreamByType(st int32) grpc.ServerStream {
-	m, ok := g.streams[st]
+	src, ok := g.streams[st]
 	if !ok {
 		return nil
 	}
+	out := make(map[uint64]grpc.ServerStream, len(src))
+	for id, stream := range src {
+		out[id] = stream
+	}
+	return out
+}
 
-	for _, stream := range m {
+func (g *GrpcServerStreamMgr) RandStreamByType(st int32) grpc.ServerStream {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+
+	for _, stream := range g.streams[st] {
 		return stream
 	}
 	return nil

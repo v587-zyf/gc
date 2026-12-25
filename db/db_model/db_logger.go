@@ -10,7 +10,7 @@ type DbLogger struct {
 }
 
 func (dl *DbLogger) Printf(format string, v ...any) {
-	anys := make([]zapcore.Field, len(v))
+	anys := make([]zapcore.Field, 0, len(v))
 	for _, a := range v {
 		anys = append(anys, zap.Any("-", a))
 	}

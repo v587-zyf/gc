@@ -2,6 +2,8 @@ package tcp_handler
 
 import (
 	"context"
+	"sync"
+
 	"github.com/v587-zyf/gc/gcnet/tcp_session"
 	"github.com/v587-zyf/gc/iface"
 )
@@ -16,6 +18,7 @@ type TcpHandler struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
+	mu       sync.RWMutex
 	handlers map[uint32]*TcpHandlerUnit
 }
 
@@ -27,38 +30,48 @@ func NewTcpHandler() *TcpHandler {
 }
 
 func (h *TcpHandler) Init(ctx context.Context, option ...Option) (err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	h.ctx, h.cancel = context.WithCancel(ctx)
 
 	for _, opt := range option {
-		opt(h.options)
+		if opt != nil {
+			opt(h.options)
+		}
 	}
 
 	return nil
 }
 
 func (h *TcpHandler) Name() string {
-	name := ""
-	if h.options.name != "" {
-		name = h.options.name
+	if h.options != nil {
+		return h.options.name
 	}
-	return name
+	return ""
 }
 
 func (h *TcpHandler) Register(msgID uint32, handler tcp_session.Recv) {
+	h.mu.Lock()
 	h.handlers[msgID] = &TcpHandlerUnit{
 		msgID:   msgID,
 		handler: handler,
 	}
+	h.mu.Unlock()
 }
 
 func (h *TcpHandler) GetHandler(msgID uint32) tcp_session.Recv {
-	if h, ok := h.handlers[msgID]; ok {
-		return h.handler
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if unit, ok := h.handlers[msgID]; ok {
+		return unit.handler
 	}
 	return nil
 }
 
 func (h *TcpHandler) HasHandler(msgID uint32) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
 	_, ok := h.handlers[msgID]
 	return ok
 }

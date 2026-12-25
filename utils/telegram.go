@@ -31,7 +31,7 @@ func TgCheck(initData, loginToken string) (tgDate url.Values, res bool) {
 	botTokenData := "WebAppData"
 	secret := TgGetHmacSha256([]byte(botTokenData), []byte(loginToken))
 	hash := hex.EncodeToString(TgGetHmacSha256([]byte(secret), []byte(dataCheckString)))
-	if hash != tgDate.Get("hash") {
+	if !hmac.Equal([]byte(hash), []byte(tgDate.Get("hash"))) {
 		log.Error("hash not true", zap.String("makeHash", hash), zap.String("hash", tgDate.Get("hash")))
 		return
 	}

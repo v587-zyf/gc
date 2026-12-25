@@ -2,6 +2,7 @@ package go_tg_bot
 
 import (
 	"context"
+
 	"github.com/PaulSonOfLars/gotgbot/v2"
 	"github.com/PaulSonOfLars/gotgbot/v2/ext"
 	"github.com/v587-zyf/gc/log"
@@ -29,10 +30,21 @@ func NewTgBot() *TgBot {
 }
 
 func (t *TgBot) Init(ctx context.Context, option ...any) (err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if t.cancel != nil {
+		t.cancel()
+	}
 	t.ctx, t.cancel = context.WithCancel(ctx)
 
 	for _, opt := range option {
-		opt.(Option)(t.options)
+		switch o := opt.(type) {
+		case Option:
+			o(t.options)
+		case func(*TgBotOption):
+			o(t.options)
+		}
 	}
 
 	t.bot, err = gotgbot.NewBot(t.options.token, nil)
@@ -40,7 +52,6 @@ func (t *TgBot) Init(ctx context.Context, option ...any) (err error) {
 		log.Error("Failed to connect to Telegram", zap.Error(err))
 		return err
 	}
-	t.updater = ext.NewUpdater(t.dispatcher, nil)
 	t.dispatcher = ext.NewDispatcher(&ext.DispatcherOpts{
 		Error: func(b *gotgbot.Bot, ctx *ext.Context, err error) ext.DispatcherAction {
 			log.Error("an error occurred while handling update", zap.Error(err))
@@ -48,6 +59,7 @@ func (t *TgBot) Init(ctx context.Context, option ...any) (err error) {
 		},
 		MaxRoutines: ext.DefaultMaxRoutines,
 	})
+	t.updater = ext.NewUpdater(t.dispatcher, nil)
 
 	return nil
 }
@@ -61,10 +73,17 @@ func (t *TgBot) GetCtx() context.Context {
 }
 
 func (t *TgBot) AddHandle(handler ext.Handler) {
+	if t.dispatcher == nil {
+		return
+	}
 	t.dispatcher.AddHandler(handler)
 }
 
 func (t *TgBot) StartWebHook() {
+	if t.updater == nil || t.bot == nil {
+		log.Error("tg bot not initialized")
+		return
+	}
 	err := t.updater.StartWebhook(t.bot, t.options.webHookDir, ext.WebhookOpts{})
 	if err != nil {
 		panic("failed to start webhook: " + err.Error())
@@ -82,6 +101,10 @@ func (t *TgBot) StartWebHook() {
 }
 
 func (t *TgBot) Start() {
+	if t.updater == nil || t.bot == nil {
+		log.Error("tg bot not initialized")
+		return
+	}
 	err := t.updater.StartPolling(t.bot, &ext.PollingOpts{
 		DropPendingUpdates: true,
 		GetUpdatesOpts: &gotgbot.GetUpdatesOpts{
@@ -99,5 +122,8 @@ func (t *TgBot) Start() {
 }
 
 func (t *TgBot) ProcessUpdate(update *gotgbot.Update) error {
+	if t.dispatcher == nil || t.bot == nil {
+		return nil
+	}
 	return t.dispatcher.ProcessUpdate(t.bot, update, nil)
 }

@@ -1,7 +1,12 @@
-package ws_conn
+﻿package ws_conn
 
 import (
 	"context"
+	"math"
+	"sync"
+	"sync/atomic"
+	"time"
+
 	"github.com/gorilla/websocket"
 	"github.com/v587-zyf/gc/buffer_pool"
 	"github.com/v587-zyf/gc/enums"
@@ -9,15 +14,12 @@ import (
 	"github.com/v587-zyf/gc/gcnet/ws_session_mgr"
 	"github.com/v587-zyf/gc/iface"
 	"github.com/v587-zyf/gc/log"
+	"github.com/v587-zyf/gc/utils"
 	"go.uber.org/zap"
-	"kernel/tools"
-	"math"
-	"sync"
-	"time"
 )
 
 type Conn struct {
-	id   uint64
+	id   atomic.Uint64
 	conn iface.IConn
 
 	ctx    context.Context
@@ -25,16 +27,18 @@ type Conn struct {
 
 	hooks *Hooks
 	cache sync.Map
-	//method iface.IWsConnMethod
 
-	outChan chan []byte
-	isClose bool
-	mu      sync.RWMutex
+	outChan   chan []byte
+	closed    atomic.Bool
+	closeOnce sync.Once
 
-	heartbeatTime time.Time
+	heartbeatTime atomic.Int64
 }
 
 func NewConn(ctx context.Context, conn iface.IConn) *Conn {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	s := &Conn{
 		ctx:    ctx,
@@ -43,10 +47,9 @@ func NewConn(ctx context.Context, conn iface.IConn) *Conn {
 		outChan: make(chan []byte, 1024),
 
 		hooks: NewHooks(),
-
-		heartbeatTime: time.Now(),
 	}
 	s.conn = conn
+	s.heartbeatTime.Store(time.Now().UnixNano())
 
 	return s
 }
@@ -54,10 +57,10 @@ func NewConn(ctx context.Context, conn iface.IConn) *Conn {
 func (s *Conn) Start() {
 	s.hooks.ExecuteStart(s)
 
-	go tools.GoSafe("ws_conn read pump", func() {
+	utils.GoSafe("ws_conn read pump", func() {
 		s.readPump()
 	})
-	go tools.GoSafe("ws_conn io pump", func() {
+	utils.GoSafe("ws_conn io pump", func() {
 		s.IOPump()
 	})
 }
@@ -77,32 +80,31 @@ func (s *Conn) Remove(key string) {
 }
 
 func (s *Conn) GetID() uint64 {
-	return s.id
+	return s.id.Load()
 }
 func (s *Conn) SetID(id uint64) {
 	if id <= 0 {
 		id = 0
 	}
-	s.id = id
+	s.id.Store(id)
 }
 
 func (s *Conn) Close() error {
-	//fmt.Println("close-----------")
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if !s.isClose {
-		s.isClose = true
+	s.closeOnce.Do(func() {
+		s.closed.Store(true)
 
 		s.hooks.ExecuteStop(s)
 
-		close(s.outChan)
-
 		s.cancel()
-		s.conn.Close()
+		if s.conn != nil {
+			_ = s.conn.Close()
+		}
 
-		ws_session_mgr.GetSessionMgr().UnRegisterCh <- s
-	}
+		select {
+		case ws_session_mgr.GetSessionMgr().UnRegisterCh <- s:
+		default:
+		}
+	})
 
 	return nil
 }
@@ -116,7 +118,11 @@ func (s *Conn) GetCtx() context.Context {
 }
 
 func (s *Conn) Login() {
-	ws_session_mgr.GetSessionMgr().LoginCh <- s
+	select {
+	case ws_session_mgr.GetSessionMgr().LoginCh <- s:
+	default:
+		log.Warn("ws_conn login channel full", zap.Uint64("id", s.GetID()))
+	}
 }
 
 func (s *Conn) DoSomething(fn func(args ...any) bool) bool {
@@ -126,25 +132,20 @@ func (s *Conn) CheckSomething(fn func(args ...any) bool) bool {
 	return fn()
 }
 func (s *Conn) Heartbeat() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	s.heartbeatTime = time.Now()
+	s.heartbeatTime.Store(time.Now().UnixNano())
 }
 
 func (s *Conn) IsHeartbeatTimeout(now time.Time) bool {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	return time.Now().After(s.heartbeatTime.Add(enums.HEARTBEAT_TIMEOUT))
+	last := time.Unix(0, s.heartbeatTime.Load())
+	return now.After(last.Add(enums.HEARTBEAT_TIMEOUT))
 }
 
 func (s *Conn) SendMsg(fn func(args ...any) ([]byte, error), args ...any) error {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	if s.isClose {
+	if s.closed.Load() {
 		return nil
+	}
+	if fn == nil {
+		return errcode.ERR_PARAM
 	}
 	sendBytes, err := fn(args...)
 	if err != nil {
@@ -152,6 +153,9 @@ func (s *Conn) SendMsg(fn func(args ...any) ([]byte, error), args ...any) error 
 	}
 
 	for i := 0; i < 3; i++ {
+		if s.closed.Load() {
+			return nil
+		}
 		select {
 		case s.outChan <- sendBytes:
 			return nil
@@ -182,11 +186,13 @@ LOOP:
 			continue
 		}
 
-		if message != nil && len(message) > 0 {
+		if len(message) > 0 {
 			buf := buffer_pool.GetBuffer()
 			if buf == nil {
-				log.Error("buffer_pool get err")
-				break LOOP
+				dataCopy := make([]byte, len(message))
+				copy(dataCopy, message)
+				s.hooks.ExecuteRecv(s, dataCopy)
+				continue
 			}
 
 			buf.Data = ensureCapacity(buf.Data, len(message))
@@ -212,21 +218,26 @@ func ensureCapacity(slice []byte, size int) []byte {
 }
 
 func (s *Conn) IOPump() {
-	var (
-		err     error
-		backoff time.Duration
-	)
+	defer func() {
+		if r := recover(); r != nil {
+			log.Error("ws_conn io pump panic", zap.Uint64("id", s.GetID()), zap.Any("panic", r))
+		}
+		s.Close()
+	}()
 
 LOOP:
 	for {
 		select {
 		case data := <-s.outChan:
+			if s.conn == nil {
+				break LOOP
+			}
+			var err error
 			for i := 0; i < 3; i++ {
 				if err = s.conn.WriteMessage(websocket.BinaryMessage, data); err == nil {
 					break
 				}
-				backoff = calculateBackoff(i)
-				time.Sleep(backoff)
+				time.Sleep(calculateBackoff(i))
 			}
 			if err != nil {
 				break LOOP
@@ -235,7 +246,10 @@ LOOP:
 			for len(s.outChan) > 0 {
 				select {
 				case data := <-s.outChan:
-					if err = s.conn.WriteMessage(websocket.BinaryMessage, data); err != nil {
+					if s.conn == nil {
+						break LOOP
+					}
+					if err := s.conn.WriteMessage(websocket.BinaryMessage, data); err != nil {
 						break LOOP
 					}
 				case <-time.After(time.Second):

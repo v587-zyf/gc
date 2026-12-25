@@ -11,6 +11,15 @@ func GetAllFieldsAsString(obj any) string {
 }
 func GetAllFieldsAsStringWithTableName(obj any, tableName string) string {
 	objT := reflect.TypeOf(obj)
+	if objT == nil {
+		return ""
+	}
+	if objT.Kind() == reflect.Ptr {
+		objT = objT.Elem()
+	}
+	if objT.Kind() != reflect.Struct {
+		return ""
+	}
 	var fields []string
 	for i := 0; i < objT.NumField(); i++ {
 		fieldT := objT.Field(i)

@@ -1,7 +1,6 @@
 package utils
 
 import (
-	"errors"
 	"fmt"
 	"net/url"
 	"sort"
@@ -38,7 +37,7 @@ func UrlParamCheckExist(urlQuery url.Values, check []string) (bool, string) {
 func UrlParamSort(urlQuery url.Values, check []string, noEmpty bool, filter ...string) (string, error) {
 	if len(check) > 0 {
 		if res, c := UrlParamCheckExist(urlQuery, check); !res {
-			return "", errors.New(fmt.Sprintf("%s is empty", c))
+			return "", fmt.Errorf("%s is empty", c)
 		}
 	}
 
@@ -48,6 +47,9 @@ func UrlParamSort(urlQuery url.Values, check []string, noEmpty bool, filter ...s
 			continue
 		}
 		//fmt.Println(k, vs[0])
+		if len(vs) == 0 {
+			continue
+		}
 		if noEmpty && (vs[0] == "" || vs[0] == "0" || vs[0] == "omitempty") {
 			continue
 		}

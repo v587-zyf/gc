@@ -17,15 +17,26 @@ func Init(ctx context.Context, opts ...any) (err error) {
 }
 
 func GetDB() *gorm.DB {
+	if defDb == nil {
+		return nil
+	}
 	return defDb.db
 }
 func GetCtx() context.Context {
+	if defDb == nil {
+		return nil
+	}
 	return defDb.ctx
 }
 
 func AddAutoCreateDb(db any) {
-	defDb.AddAutoCreateDb(db)
+	if defDb != nil {
+		defDb.AddAutoCreateDb(db)
+	}
 }
 func AutoCreateDbs() (err error) {
+	if defDb == nil {
+		return nil
+	}
 	return defDb.AutoCreateDbs()
 }

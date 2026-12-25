@@ -1,4 +1,4 @@
-package grpc_client
+﻿package grpc_client
 
 import (
 	"context"
@@ -29,10 +29,18 @@ func NewGrpcClient() *GrpcClient {
 }
 
 func (s *GrpcClient) Init(ctx context.Context, option ...any) (err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	s.ctx, s.cancel = context.WithCancel(ctx)
 
 	for _, opt := range option {
-		opt.(Option)(s.options)
+		switch o := opt.(type) {
+		case Option:
+			o(s.options)
+		case func(*GrpcOption):
+			o(s.options)
+		}
 	}
 
 	linkAddr := fmt.Sprintf("passthrough:%s", s.options.listenAddr)
@@ -68,5 +76,10 @@ func (s *GrpcClient) Start() {
 }
 
 func (s *GrpcClient) Stop() {
-	s.client.Close()
+	if s.cancel != nil {
+		s.cancel()
+	}
+	if s.client != nil {
+		_ = s.client.Close()
+	}
 }

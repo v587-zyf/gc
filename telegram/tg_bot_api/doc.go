@@ -2,6 +2,7 @@ package tg_bot_api
 
 import (
 	"context"
+
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 )
 
@@ -17,9 +18,15 @@ func InitTgBot(ctx context.Context, opts ...any) (err error) {
 }
 
 func Get() *tgbotapi.BotAPI {
+	if defTgBot == nil {
+		return nil
+	}
 	return defTgBot.Get()
 }
 
 func GetCtx() context.Context {
+	if defTgBot == nil {
+		return nil
+	}
 	return defTgBot.GetCtx()
 }

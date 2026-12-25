@@ -1,4 +1,4 @@
-package grpc_server
+﻿package grpc_server
 
 import (
 	"context"
@@ -29,10 +29,18 @@ func NewGrpcServer() *GrpcServer {
 }
 
 func (s *GrpcServer) Init(ctx context.Context, option ...any) (err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	s.ctx, s.cancel = context.WithCancel(ctx)
 
 	for _, opt := range option {
-		opt.(Option)(s.options)
+		switch o := opt.(type) {
+		case Option:
+			o(s.options)
+		case func(*GrpcOption):
+			o(s.options)
+		}
 	}
 
 	s.listener, err = net.Listen("tcp", s.options.listenAddr)
@@ -65,6 +73,10 @@ func (s *GrpcServer) GetCtx() context.Context {
 }
 
 func (s *GrpcServer) Start() {
+	if s.server == nil || s.listener == nil {
+		log.Error("grpc server not initialized")
+		return
+	}
 	err := s.server.Serve(s.listener)
 	if err != nil {
 		log.Error("grpc server start err", zap.Error(err))
@@ -73,6 +85,13 @@ func (s *GrpcServer) Start() {
 }
 
 func (s *GrpcServer) Stop() {
-	s.listener.Close()
-	s.server.Stop()
+	if s.cancel != nil {
+		s.cancel()
+	}
+	if s.listener != nil {
+		_ = s.listener.Close()
+	}
+	if s.server != nil {
+		s.server.Stop()
+	}
 }

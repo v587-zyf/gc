@@ -1,7 +1,12 @@
-package ws_session
+﻿package ws_session
 
 import (
 	"context"
+	"math"
+	"sync"
+	"sync/atomic"
+	"time"
+
 	"github.com/gorilla/websocket"
 	"github.com/v587-zyf/gc/buffer_pool"
 	"github.com/v587-zyf/gc/enums"
@@ -9,15 +14,12 @@ import (
 	"github.com/v587-zyf/gc/gcnet/ws_session_mgr"
 	"github.com/v587-zyf/gc/iface"
 	"github.com/v587-zyf/gc/log"
+	"github.com/v587-zyf/gc/utils"
 	"go.uber.org/zap"
-	"kernel/tools"
-	"math"
-	"sync"
-	"time"
 )
 
 type Session struct {
-	id   uint64
+	id   atomic.Uint64
 	conn *websocket.Conn
 
 	ctx    context.Context
@@ -25,15 +27,18 @@ type Session struct {
 
 	hooks *Hooks
 	cache sync.Map
-	//method iface.IWsSessionMethod
 
-	outChan chan []byte
-	isClose bool
+	outChan   chan []byte
+	closed    atomic.Bool
+	closeOnce sync.Once
 
-	heartbeatTime time.Time
+	heartbeatTime atomic.Int64
 }
 
 func NewSession(ctx context.Context, conn *websocket.Conn) *Session {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	s := &Session{
 		ctx:    ctx,
@@ -42,10 +47,9 @@ func NewSession(ctx context.Context, conn *websocket.Conn) *Session {
 		outChan: make(chan []byte, 1024),
 
 		hooks: NewHooks(),
-
-		heartbeatTime: time.Now(),
 	}
 	s.conn = conn
+	s.heartbeatTime.Store(time.Now().UnixNano())
 
 	return s
 }
@@ -53,11 +57,11 @@ func NewSession(ctx context.Context, conn *websocket.Conn) *Session {
 func (s *Session) Start() {
 	s.hooks.ExecuteStart(s)
 
-	go tools.GoSafe("ws_session read pump", func() {
+	utils.GoSafe("ws_session read pump", func() {
 		s.readPump()
 	})
 
-	go tools.GoSafe("ws_session io pump", func() {
+	utils.GoSafe("ws_session io pump", func() {
 		s.IOPump()
 	})
 }
@@ -77,28 +81,31 @@ func (s *Session) Remove(key string) {
 }
 
 func (s *Session) GetID() uint64 {
-	return s.id
+	return s.id.Load()
 }
 func (s *Session) SetID(id uint64) {
 	if id <= 0 {
 		id = 0
 	}
-	s.id = id
+	s.id.Store(id)
 }
 
 func (s *Session) Close() error {
-	if !s.isClose {
-		s.isClose = true
+	s.closeOnce.Do(func() {
+		s.closed.Store(true)
 
 		s.hooks.ExecuteStop(s)
 
-		close(s.outChan)
-
 		s.cancel()
-		s.conn.Close()
+		if s.conn != nil {
+			_ = s.conn.Close()
+		}
 
-		ws_session_mgr.GetSessionMgr().UnRegisterCh <- s
-	}
+		select {
+		case ws_session_mgr.GetSessionMgr().UnRegisterCh <- s:
+		default:
+		}
+	})
 
 	return nil
 }
@@ -112,7 +119,11 @@ func (s *Session) GetCtx() context.Context {
 }
 
 func (s *Session) Login() {
-	ws_session_mgr.GetSessionMgr().LoginCh <- s
+	select {
+	case ws_session_mgr.GetSessionMgr().LoginCh <- s:
+	default:
+		log.Warn("ws_session login channel full", zap.Uint64("sessID", s.GetID()))
+	}
 }
 
 func (s *Session) DoSomething(fn func(args ...any) bool) bool {
@@ -122,16 +133,20 @@ func (s *Session) CheckSomething(fn func(args ...any) bool) bool {
 	return fn()
 }
 func (s *Session) Heartbeat() {
-	s.heartbeatTime = time.Now()
+	s.heartbeatTime.Store(time.Now().UnixNano())
 }
 
 func (s *Session) IsHeartbeatTimeout(now time.Time) bool {
-	return now.After(s.heartbeatTime.Add(enums.HEARTBEAT_TIMEOUT))
+	last := time.Unix(0, s.heartbeatTime.Load())
+	return now.After(last.Add(enums.HEARTBEAT_TIMEOUT))
 }
 
 func (s *Session) SendMsg(fn func(args ...any) ([]byte, error), args ...any) error {
-	if s.isClose {
+	if s.closed.Load() {
 		return nil
+	}
+	if fn == nil {
+		return errcode.ERR_PARAM
 	}
 	sendBytes, err := fn(args...)
 	if err != nil {
@@ -139,6 +154,9 @@ func (s *Session) SendMsg(fn func(args ...any) ([]byte, error), args ...any) err
 	}
 
 	for i := 0; i < 3; i++ {
+		if s.closed.Load() {
+			return nil
+		}
 		select {
 		case s.outChan <- sendBytes:
 			return nil
@@ -169,11 +187,13 @@ LOOP:
 			continue
 		}
 
-		if message != nil && len(message) > 0 {
+		if len(message) > 0 {
 			buf := buffer_pool.GetBuffer()
 			if buf == nil {
-				log.Error("buffer_pool get err")
-				break LOOP
+				dataCopy := make([]byte, len(message))
+				copy(dataCopy, message)
+				s.hooks.ExecuteRecv(s, dataCopy)
+				continue
 			}
 
 			buf.Data = ensureCapacity(buf.Data, len(message))
@@ -184,7 +204,7 @@ LOOP:
 		}
 	}
 
-	s.cancel()
+	s.Close()
 }
 
 func ensureCapacity(slice []byte, size int) []byte {
@@ -199,21 +219,26 @@ func ensureCapacity(slice []byte, size int) []byte {
 }
 
 func (s *Session) IOPump() {
-	var (
-		err     error
-		backoff time.Duration
-	)
+	defer func() {
+		if r := recover(); r != nil {
+			log.Error("ws_session io pump panic", zap.Uint64("sessID", s.GetID()), zap.Any("panic", r))
+		}
+		s.Close()
+	}()
 
 LOOP:
 	for {
 		select {
 		case data := <-s.outChan:
+			if s.conn == nil {
+				break LOOP
+			}
+			var err error
 			for i := 0; i < 3; i++ {
 				if err = s.conn.WriteMessage(websocket.BinaryMessage, data); err == nil {
 					break
 				}
-				backoff = calculateBackoff(i)
-				time.Sleep(backoff)
+				time.Sleep(calculateBackoff(i))
 			}
 			if err != nil {
 				break LOOP

@@ -1,12 +1,13 @@
 package ws_session
 
 import (
-	"github.com/v587-zyf/gc/iface"
 	"sync"
+
+	"github.com/v587-zyf/gc/iface"
 )
 
 type Hooks struct {
-	mu sync.Mutex
+	mu sync.RWMutex
 
 	startMethods map[string]Call
 	recvMethods  map[string]Recv
@@ -22,80 +23,106 @@ func NewHooks() *Hooks {
 }
 
 func (h *Hooks) OnStart(key string, fn Call) {
-	h.lock()
-
-	if fn != nil {
-		h.startMethods[key] = fn
+	if key == "" || fn == nil {
+		return
 	}
+	h.mu.Lock()
+	h.startMethods[key] = fn
+	h.mu.Unlock()
 }
 
 func (h *Hooks) OnRecv(key string, fn Recv) {
-	h.lock()
-
-	if fn != nil {
-		h.recvMethods[key] = fn
+	if key == "" || fn == nil {
+		return
 	}
+	h.mu.Lock()
+	h.recvMethods[key] = fn
+	h.mu.Unlock()
 }
 
 func (h *Hooks) OnStop(key string, fn Call) {
-	h.lock()
-
-	if fn != nil {
-		h.stopMethods[key] = fn
+	if key == "" || fn == nil {
+		return
 	}
+	h.mu.Lock()
+	h.stopMethods[key] = fn
+	h.mu.Unlock()
 }
 
 func (h *Hooks) OnMethod(method iface.IWsSessionMethod) {
-	h.lock()
-
-	if method != nil {
-		h.OnStart(method.Name(), method.Start)
-		h.OnRecv(method.Name(), method.Recv)
-		h.OnStop(method.Name(), method.Stop)
+	if method == nil {
+		return
 	}
+	key := method.Name()
+	if key == "" {
+		return
+	}
+	h.mu.Lock()
+	h.startMethods[key] = method.Start
+	h.recvMethods[key] = method.Recv
+	h.stopMethods[key] = method.Stop
+	h.mu.Unlock()
 }
 
 func (h *Hooks) OnHooks(hooks *Hooks) {
-	h.lock()
-
-	for key, fn := range hooks.startMethods {
-		h.startMethods[key] = fn
+	if hooks == nil {
+		return
 	}
-
-	for key, fn := range hooks.recvMethods {
-		h.recvMethods[key] = fn
+	s, r, e := hooks.snapshot()
+	h.mu.Lock()
+	for key, fn := range s {
+		if key != "" && fn != nil {
+			h.startMethods[key] = fn
+		}
 	}
-
-	for key, fn := range hooks.stopMethods {
-		h.stopMethods[key] = fn
+	for key, fn := range r {
+		if key != "" && fn != nil {
+			h.recvMethods[key] = fn
+		}
 	}
+	for key, fn := range e {
+		if key != "" && fn != nil {
+			h.stopMethods[key] = fn
+		}
+	}
+	h.mu.Unlock()
+}
+
+func (h *Hooks) snapshot() (start map[string]Call, recv map[string]Recv, stop map[string]Call) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	start = make(map[string]Call, len(h.startMethods))
+	recv = make(map[string]Recv, len(h.recvMethods))
+	stop = make(map[string]Call, len(h.stopMethods))
+	for k, v := range h.startMethods {
+		start[k] = v
+	}
+	for k, v := range h.recvMethods {
+		recv[k] = v
+	}
+	for k, v := range h.stopMethods {
+		stop[k] = v
+	}
+	return
 }
 
 func (h *Hooks) ExecuteStart(ss iface.IWsSession) {
-	h.lock()
-
-	for _, v := range h.startMethods {
+	start, _, _ := h.snapshot()
+	for _, v := range start {
 		v(ss)
 	}
 }
 
 func (h *Hooks) ExecuteRecv(ss iface.IWsSession, data []byte) {
-	h.lock()
-
-	for _, v := range h.recvMethods {
+	_, recv, _ := h.snapshot()
+	for _, v := range recv {
 		v(ss, data)
 	}
 }
 
 func (h *Hooks) ExecuteStop(ss iface.IWsSession) {
-	h.lock()
-
-	for _, v := range h.stopMethods {
+	_, _, stop := h.snapshot()
+	for _, v := range stop {
 		v(ss)
 	}
-}
-
-func (h *Hooks) lock() {
-	h.mu.Lock()
-	defer h.mu.Unlock()
 }

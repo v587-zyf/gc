@@ -16,6 +16,10 @@ func NewMysqlOption() *ElasticOption {
 	return &ElasticOption{}
 }
 
+func NewElasticOption() *ElasticOption {
+	return NewMysqlOption()
+}
+
 func WithHttps(https bool) Option {
 	return func(o *ElasticOption) {
 		o.https = https

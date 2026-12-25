@@ -6,10 +6,11 @@ import (
 )
 
 func (p *WorkerPool) AssignTcpTask(fn tcp_session.Recv, ss iface.ITcpSession, data any) error {
-	return Assign(&TcpTask{
+	return p.Assign(&TcpTask{
 		Func:    fn,
 		Session: ss,
 		Data:    data,
+		pool:    p,
 	})
 }
 
@@ -17,13 +18,15 @@ type TcpTask struct {
 	Func    tcp_session.Recv
 	Session iface.ITcpSession
 	Data    any
+
+	pool *WorkerPool
 }
 
 func (t *TcpTask) Do() {
 	if t.Func == nil {
-		//log.Warn("ws task func is nil", zap.Uint16("msgID", t.Data.(*iface.MessageFrame).MsgID), zap.String("msgName", pb.GetMsgName(t.Data.(*iface.MessageFrame).MsgID)))
-		//log.Warn("ws task func is nil", zap.Uint16("msgID", t.Data.(*iface.MessageFrame).MsgID))
-		if defaultWorkPoll.options.errHandler != nil {
+		if t.pool != nil && t.pool.options.errHandler != nil {
+			t.pool.options.errHandler(t.Data)
+		} else if defaultWorkPoll != nil && defaultWorkPoll != t.pool && defaultWorkPoll.options.errHandler != nil {
 			defaultWorkPoll.options.errHandler(t.Data)
 		}
 		return

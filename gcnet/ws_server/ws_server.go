@@ -1,9 +1,11 @@
-package ws_server
+﻿package ws_server
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sync"
+	"time"
 	"github.com/PaulSonOfLars/gotgbot/v2"
 	"github.com/gorilla/mux"
 	"github.com/gorilla/websocket"
@@ -14,7 +16,6 @@ import (
 	"github.com/v587-zyf/gc/utils"
 	"go.uber.org/zap"
 	"io"
-	"kernel/tools"
 	"net/http"
 )
 
@@ -25,6 +26,9 @@ type WsServer struct {
 	cancel context.CancelFunc
 
 	upGrader *websocket.Upgrader
+
+	mu     sync.Mutex
+	server *http.Server
 }
 
 func NewWsServer() *WsServer {
@@ -36,6 +40,9 @@ func NewWsServer() *WsServer {
 }
 
 func (s *WsServer) Init(ctx context.Context, option ...Option) (err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	s.ctx, s.cancel = context.WithCancel(ctx)
 
 	for _, opt := range option {
@@ -54,7 +61,7 @@ func (s *WsServer) Init(ctx context.Context, option ...Option) (err error) {
 }
 
 func (s *WsServer) Start() {
-	go tools.GoSafe("ws_server start loop", func() {
+	utils.GoSafe("ws_server start loop", func() {
 		ws_session_mgr.GetSessionMgr().Start()
 	})
 
@@ -68,18 +75,27 @@ func (s *WsServer) Start() {
 		s.options.handler = r
 	}
 	if len(s.options.handlerFuncs) > 0 {
-		for _, v := range s.options.handlerFuncs {
-			s.options.handler.(*mux.Router).HandleFunc(v.path, v.fn).Methods(v.methods)
+		if router, ok := s.options.handler.(*mux.Router); ok {
+			for _, v := range s.options.handlerFuncs {
+				router.HandleFunc(v.path, v.fn).Methods(v.methods)
+			}
+		} else {
+			log.Error("ws_server handlerFuncs requires default mux router")
 		}
 	}
 
+	srv := &http.Server{Addr: s.options.addr, Handler: s.options.handler}
+	s.mu.Lock()
+	s.server = srv
+	s.mu.Unlock()
+
 	if s.options.https {
-		err = http.ListenAndServeTLS(s.options.addr, s.options.pem, s.options.key, s.options.handler)
+		err = srv.ListenAndServeTLS(s.options.pem, s.options.key)
 	} else {
-		err = http.ListenAndServe(s.options.addr, s.options.handler)
+		err = srv.ListenAndServe()
 	}
-	if err != nil {
-		panic(err)
+	if err != nil && err != http.ErrServerClosed {
+		log.Error("ws_server listen err", zap.Error(err))
 	}
 }
 
@@ -99,17 +115,15 @@ func (s *WsServer) wsHandle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ss := ws_session.NewSession(context.Background(), wsConn)
+	ss := ws_session.NewSession(s.ctx, wsConn)
 	ss.Hooks().OnMethod(s.options.method)
+	if ip, err := utils.GetHttpIP(r); err == nil {
+		ss.Set("ip", ip)
+	} else {
+		fmt.Println("get ip err:", err)
+	}
 	ws_session_mgr.GetSessionMgr().RegisterCh <- ss
 	ss.Start()
-
-	ip, err := utils.GetHttpIP(r)
-	if err != nil {
-		fmt.Println("get ip err:", err)
-		return
-	}
-	ss.Set("ip", ip)
 }
 
 func (s *WsServer) webHook(w http.ResponseWriter, r *http.Request) {
@@ -138,6 +152,17 @@ func (s *WsServer) test(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
+// Stop 优雅关闭 HTTP 服务。
 func (s *WsServer) Stop() {
-
+	if s.cancel != nil {
+		s.cancel()
+	}
+	s.mu.Lock()
+	srv := s.server
+	s.mu.Unlock()
+	if srv != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(ctx)
+	}
 }

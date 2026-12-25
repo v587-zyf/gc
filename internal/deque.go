@@ -62,9 +62,9 @@ func New[T any](capacity int) *Deque[T] {
 	return &Deque[T]{elements: make([]Element[T], 1, 1+capacity)}
 }
 
-// retrieves an element based on its address
+// Get 通过地址取元素；uint32 地址无需再判 < 0。
 func (c *Deque[T]) Get(addr Pointer) *Element[T] {
-	if addr < 0 || addr >= Pointer(len(c.elements)) {
+	if addr.IsNil() || int(addr) >= len(c.elements) {
 		return nil
 	}
 	return &(c.elements[addr])
@@ -92,7 +92,7 @@ func (c *Deque[T]) getElement() *Element[T] {
 }
 
 func (c *Deque[T]) putElement(ele *Element[T]) {
-	if ele.addr < 0 || ele.addr >= Pointer(len(c.elements)) {
+	if int(ele.addr) >= len(c.elements) {
 		return
 	}
 
@@ -109,10 +109,13 @@ func (c *Deque[T]) Reset() {
 func (c *Deque[T]) autoReset() {
 	c.head, c.tail, c.length = Nil, Nil, 0
 	c.stack = c.stack[:0]
-	c.elements = c.elements[:1]
+	// 清空尾部元素引用，帮助 GC 回收。
 	for i := range c.elements {
-		c.elements[i] = Element[T]{}
+		var zero T
+		c.elements[i] = c.template
+		c.elements[i].value = zero
 	}
+	c.elements = c.elements[:1]
 }
 
 // returns the length of the deque
@@ -210,14 +213,14 @@ func (c *Deque[T]) PopBack() (value T) {
 
 // inserts a new element after the specified element
 func (c *Deque[T]) InsertAfter(value T, mark Pointer) *Element[T] {
-	if mark.IsNil() {
+	if mark.IsNil() || c.Get(mark) == nil {
 		return nil
 	}
 
-	c.length++
 	e1 := c.getElement()
 	e0 := c.Get(mark)
 	e2 := c.Get(e0.next)
+	c.length++
 	e1.prev, e1.next, e1.value = e0.addr, e0.next, value
 
 	if e2 != nil {
@@ -233,14 +236,14 @@ func (c *Deque[T]) InsertAfter(value T, mark Pointer) *Element[T] {
 
 // inserts a new element before the specified element
 func (c *Deque[T]) InsertBefore(value T, mark Pointer) *Element[T] {
-	if mark.IsNil() {
+	if mark.IsNil() || c.Get(mark) == nil {
 		return nil
 	}
 
-	c.length++
 	e1 := c.getElement()
 	e2 := c.Get(mark)
 	e0 := c.Get(e2.prev)
+	c.length++
 	e1.prev, e1.next, e1.value = e2.prev, e2.addr, value
 
 	if e0 != nil {
@@ -372,8 +375,13 @@ func (c *Stack[T]) Push(v T) {
 
 // removes the top element from the stack and returns its value
 func (c *Stack[T]) Pop() T {
+	var zero T
 	n := c.Len()
+	if n == 0 {
+		return zero
+	}
 	value := (*c)[n-1]
+	(*c)[n-1] = zero
 	*c = (*c)[:n-1]
 	return value
 }

@@ -3,26 +3,29 @@ package utils
 import (
 	"math"
 	"math/rand"
-	"time"
+	"sort"
 )
 
-/**
-*随机权重
-*randData map[int]int{索引:权重，索引：权重}
-*return 索引
- */
+// RandWeightByMap 按权重随机返回 key；权重和 <= 0 时返回 -1。
+// 遍历按 key 排序，保证同随机种子下结果确定。
 func RandWeightByMap(randData map[int]int) int {
+	keys := make([]int, 0, len(randData))
 	sum := 0
-	for _, v := range randData {
+	for k, v := range randData {
+		if v <= 0 {
+			continue
+		}
+		keys = append(keys, k)
 		sum += v
 	}
 	if sum <= 0 {
 		return -1
 	}
+	sort.Ints(keys)
 	randNum := rand.Intn(sum)
 	count := 0
-	for k, v := range randData {
-		count += v
+	for _, k := range keys {
+		count += randData[k]
 		if randNum < count {
 			return k
 		}
@@ -31,6 +34,9 @@ func RandWeightByMap(randData map[int]int) int {
 }
 
 func RandSeq(n int) string {
+	if n <= 0 {
+		return ""
+	}
 	var letters = []rune("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
 	b := make([]rune, n)
 	for i := range b {
@@ -39,52 +45,45 @@ func RandSeq(n int) string {
 	return string(b)
 }
 
-// RoundFloat 使用 math.Round 将浮点数 f 四舍五入到小数点后 n 位。
+// RoundFloat 将 f 四舍五入到小数点后 n 位。
 func RoundFloat(f float64, n int) float64 {
-	if f < 0 {
-		return f
-	}
 	shift := math.Pow(10, float64(n))
-	// 将浮点数乘以10的n次方，四舍五入到最近的整数，然后再除以10的n次方。
 	return math.Round(f*shift) / shift
 }
+
 func RoundUp(num float64, places int) float64 {
 	shift := math.Pow(10, float64(places))
 	return math.Ceil(num*shift) / shift
 }
 
-// 包含上下限 [min, max]
+// RandomWithAll 返回 [min, max] 内的随机整数。
 func RandomWithAll(min, max int) int64 {
-	rand.New(rand.NewSource(time.Now().UnixNano()))
+	if max < min {
+		return int64(min)
+	}
 	return int64(rand.Intn(max-min+1) + min)
 }
 
-// 不包含上限 [min, max)
+// RandomWithMin 返回 [min, max) 内的随机整数。
 func RandomWithMin(min, max int) int64 {
-	rand.New(rand.NewSource(time.Now().UnixNano()))
+	if max <= min {
+		return int64(min)
+	}
 	return int64(rand.Intn(max-min) + min)
 }
 
-// 不包含下限 (min, max]
+// RandomWithMax 返回 (min, max] 内的随机整数。
 func RandomWithMax(min, max int) int64 {
-	var res int64
-	rand.New(rand.NewSource(time.Now().UnixNano()))
-Restart:
-	res = int64(rand.Intn(max-min+1) + min)
-	if res == int64(min) {
-		goto Restart
+	if max <= min {
+		return int64(max)
 	}
-	return res
+	return int64(rand.Intn(max-min) + min + 1)
 }
 
-// 都不包含 (min, max)
+// RandomWithNo 返回 (min, max) 内的随机整数；区间为空时返回 min。
 func RandomWithNo(min, max int) int64 {
-	var res int64
-	rand.New(rand.NewSource(time.Now().UnixNano()))
-Restart:
-	res = int64(rand.Intn(max-min) + min)
-	if res == int64(min) {
-		goto Restart
+	if max-min <= 1 {
+		return int64(min)
 	}
-	return res
+	return int64(rand.Intn(max-min-1) + min + 1)
 }

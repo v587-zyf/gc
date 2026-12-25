@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"bytes"
 	"crypto/md5"
 	"crypto/rand"
 	"encoding/base64"
@@ -12,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unsafe"
 
 	"github.com/v587-zyf/gc/enums"
 )
@@ -62,7 +62,7 @@ func StringToInt32Array(src, flag string) (out []int32) {
 
 	strs := strings.Split(src, flag)
 	for _, v := range strs {
-		data, err := strconv.Atoi(v)
+		data, err := strconv.ParseInt(v, 10, 32)
 		if err != nil {
 			return nil
 		}
@@ -80,7 +80,7 @@ func StringToUint32Array(src, flag string) (out []uint32) {
 
 	strs := strings.Split(src, flag)
 	for _, v := range strs {
-		data, err := strconv.Atoi(v)
+		data, err := strconv.ParseUint(v, 10, 32)
 		if err != nil {
 			return nil
 		}
@@ -93,7 +93,7 @@ func StringToUint32Array(src, flag string) (out []uint32) {
 
 func StringArrayToInt32Array(src []string) (out []int32) {
 	for _, v := range src {
-		data, err := strconv.Atoi(v)
+		data, err := strconv.ParseInt(v, 10, 32)
 		if err != nil {
 			return nil
 		}
@@ -113,7 +113,7 @@ func StrToInt32(src string) int32 {
 }
 
 func StrToFloat(src string) float64 {
-	data, err := strconv.ParseFloat(src, 32)
+	data, err := strconv.ParseFloat(src, 64)
 	if err != nil {
 		return 0
 	}
@@ -131,16 +131,16 @@ func StrToInt64(src string) int64 {
 }
 
 func StrToUInt64(src string) uint64 {
-	data, err := strconv.ParseInt(src, 10, 64)
+	data, err := strconv.ParseUint(src, 10, 64)
 	if err != nil {
 		return 0
 	}
 
-	return uint64(data)
+	return data
 }
 
 func StrToUInt32(src string) uint32 {
-	data, err := strconv.ParseInt(src, 10, 32)
+	data, err := strconv.ParseUint(src, 10, 32)
 	if err != nil {
 		return 0
 	}
@@ -156,14 +156,10 @@ func StrToInt(src string) int {
 
 	return data
 }
+
+// StringToBytes 返回字符串的字节副本。
 func StringToBytes(s string) []byte {
-	dataPtr := (*byte)(unsafe.Pointer(&s))
-	length := len(s)
-
-	bytes := make([]byte, length)
-	copy(bytes, (*[1 << 30]byte)(unsafe.Pointer(dataPtr))[:length:length])
-
-	return bytes
+	return []byte(s)
 }
 
 // 表情解码
@@ -201,13 +197,7 @@ func UnicodeEmojiCode(s string) string {
 
 // 删除空切片(字节)
 func TrimSpace(s []byte) []byte {
-	b := s[:0]
-	for _, x := range s {
-		if x != ' ' {
-			b = append(b, x)
-		}
-	}
-	return b
+	return bytes.TrimSpace(s)
 }
 
 /**
@@ -234,10 +224,7 @@ func FnvString(s string) uint64 {
 
 // float64ToUint64 converts a float64 to a uint64 safely
 func Float64ToUint64(f float64) uint64 {
-	if f < 0 {
-		return 0
-	}
-	if f > float64(^uint64(0)) {
+	if math.IsNaN(f) || math.IsInf(f, 0) || f < 0 || f >= math.Pow(2, 64) {
 		return 0
 	}
 	return uint64(math.Floor(f))

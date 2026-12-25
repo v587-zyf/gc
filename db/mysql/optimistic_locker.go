@@ -2,6 +2,7 @@ package mysql
 
 import (
 	"errors"
+	"reflect"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -32,27 +33,47 @@ func (o *OptimisticLocker) Initialize(db *gorm.DB) error {
 
 // beforeUpdate increments the version field and adds a where clause to ensure the version matches the previous value.
 func (o *OptimisticLocker) beforeUpdate(db *gorm.DB) {
-	if versionField, ok := db.Statement.Schema.FieldsByName["Version"]; ok {
-		// Get the current value of the Version field from the model instance
-		versionValue := db.Statement.ReflectValue.FieldByName(versionField.Name)
-		if !versionValue.IsValid() || !versionValue.CanSet() {
+	if db.Statement == nil || db.Statement.Schema == nil {
+		return
+	}
+	versionField, ok := db.Statement.Schema.FieldsByName["Version"]
+	if !ok {
+		db.AddError(errors.New("optimistic lock error: no Version field found"))
+		return
+	}
+
+	rv := db.Statement.ReflectValue
+	for rv.Kind() == reflect.Ptr || rv.Kind() == reflect.Interface {
+		if rv.IsNil() {
 			db.AddError(errors.New("optimistic lock error: cannot access Version field"))
 			return
 		}
-
-		curVersion := versionValue.Int()
-		// Increment the version
-		versionValue.SetInt(curVersion + 1)
-
-		// Add a where clause to ensure the version matches the current value
-		db.Statement.AddClause(clause.Where{Exprs: []clause.Expression{clause.Eq{Column: versionField.DBName, Value: curVersion}}})
-	} else {
-		db.AddError(errors.New("optimistic lock error: no Version field found"))
+		rv = rv.Elem()
 	}
+	if rv.Kind() != reflect.Struct {
+		return
+	}
+
+	// Get the current value of the Version field from the model instance
+	versionValue := rv.FieldByName(versionField.Name)
+	if !versionValue.IsValid() || !versionValue.CanSet() || versionValue.Kind() != reflect.Int {
+		db.AddError(errors.New("optimistic lock error: cannot access Version field"))
+		return
+	}
+
+	curVersion := versionValue.Int()
+	// Increment the version
+	versionValue.SetInt(curVersion + 1)
+
+	// Add a where clause to ensure the version matches the current value
+	db.Statement.AddClause(clause.Where{Exprs: []clause.Expression{clause.Eq{Column: versionField.DBName, Value: curVersion}}})
 }
 
 // afterUpdate checks if any rows were affected by the update operation.
 func (o *OptimisticLocker) afterUpdate(db *gorm.DB) {
+	if db.Error != nil {
+		return
+	}
 	// Check if any rows were affected
 	if db.RowsAffected == 0 {
 		db.AddError(errors.New("optimistic lock error: no rows were updated, indicating a concurrent modification"))

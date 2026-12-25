@@ -46,11 +46,17 @@ func (p *Point) RemoveObj(t iface.TileType) {
 
 	delete(p.objs, t)
 }
+
+// GetObjs 返回格子内对象的副本，调用方可在锁外安全读取。
 func (p *Point) GetObjs() map[iface.TileType]struct{} {
 	p.oLock.RLock()
 	defer p.oLock.RUnlock()
 
-	return p.objs
+	cp := make(map[iface.TileType]struct{}, len(p.objs))
+	for k := range p.objs {
+		cp[k] = struct{}{}
+	}
+	return cp
 }
 func (p *Point) GetObjsSlice() []iface.TileType {
 	p.oLock.RLock()
@@ -61,6 +67,7 @@ func (p *Point) GetObjsSlice() []iface.TileType {
 	i := 0
 	for tileType := range p.objs {
 		slice[i] = tileType
+		i++
 	}
 
 	return slice

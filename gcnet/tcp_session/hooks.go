@@ -1,12 +1,13 @@
-package tcp_session
+﻿package tcp_session
 
 import (
-	"github.com/v587-zyf/gc/iface"
 	"sync"
+
+	"github.com/v587-zyf/gc/iface"
 )
 
 type Hooks struct {
-	mu sync.Mutex
+	mu sync.RWMutex
 
 	onStartFns []Call
 	onRecvFns  []Recv
@@ -43,6 +44,9 @@ func (h *Hooks) OnStop(fns ...Call) {
 }
 
 func (h *Hooks) OnMethod(method iface.ITcpSessionMethod) {
+	if method == nil {
+		return
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
@@ -52,28 +56,41 @@ func (h *Hooks) OnMethod(method iface.ITcpSessionMethod) {
 }
 
 func (h *Hooks) OnHooks(hooks *Hooks) {
+	if hooks == nil {
+		return
+	}
+	snap := hooks.snapshot()
 	h.mu.Lock()
-	defer h.mu.Unlock()
+	h.onStartFns = append(h.onStartFns, snap.onStartFns...)
+	h.onRecvFns = append(h.onRecvFns, snap.onRecvFns...)
+	h.onStopFns = append(h.onStopFns, snap.onStopFns...)
+	h.mu.Unlock()
+}
 
-	h.onStartFns = append(h.onStartFns, hooks.onStartFns...)
-	h.onRecvFns = append(h.onRecvFns, hooks.onRecvFns...)
-	h.onStopFns = append(h.onStopFns, hooks.onStopFns...)
+func (h *Hooks) snapshot() *Hooks {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return &Hooks{
+		onStartFns: append([]Call(nil), h.onStartFns...),
+		onRecvFns:  append([]Recv(nil), h.onRecvFns...),
+		onStopFns:  append([]Call(nil), h.onStopFns...),
+	}
 }
 
 func (h *Hooks) ExecuteStart(ss iface.ITcpSession) {
-	for _, v := range h.onStartFns {
+	for _, v := range h.snapshot().onStartFns {
 		v(ss)
 	}
 }
 
 func (h *Hooks) ExecuteRecv(ss iface.ITcpSession, data []byte) {
-	for _, v := range h.onRecvFns {
+	for _, v := range h.snapshot().onRecvFns {
 		v(ss, data)
 	}
 }
 
 func (h *Hooks) ExecuteStop(ss iface.ITcpSession) {
-	for _, v := range h.onStopFns {
+	for _, v := range h.snapshot().onStopFns {
 		v(ss)
 	}
 }

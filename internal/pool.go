@@ -19,6 +19,9 @@ type BufferPool struct {
 // 小于 left 的情况下，Get 方法将返回至少 left 字节的缓冲区；大于 right 的情况下，Put 方法不会回收缓冲区
 // Below left, the Get method will return at least left bytes; above right, the Put method will not reclaim the buffer
 func NewBufferPool(left, right uint32) *BufferPool {
+	if left > right {
+		left, right = right, left
+	}
 	var begin, end = int(binaryCeil(left)), int(binaryCeil(right))
 	var p = &BufferPool{
 		begin:  begin,
@@ -47,6 +50,9 @@ func (p *BufferPool) Put(b *bytes.Buffer) {
 // Get 从内存池中获取一个至少 n 字节的缓冲区
 // fetches a buffer from the memory pool, of at least n bytes
 func (p *BufferPool) Get(n int) *bytes.Buffer {
+	if n < 0 {
+		n = 0
+	}
 	var size = utils.MaxInt(int(binaryCeil(uint32(n))), p.begin)
 	if pool, ok := p.shards[size]; ok {
 		b := pool.Get().(*bytes.Buffer)
@@ -62,6 +68,9 @@ func (p *BufferPool) Get(n int) *bytes.Buffer {
 // binaryCeil 将给定的 uint32 值向上取整到最近的 2 的幂
 // rounds up the given uint32 value to the nearest power of 2
 func binaryCeil(v uint32) uint32 {
+	if v == 0 {
+		return 1
+	}
 	v--
 	v |= v >> 1  // 置位最低位
 	v |= v >> 2  // 置位次低位

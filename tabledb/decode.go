@@ -90,26 +90,27 @@ func (this *IntMap) Decode(str string) error {
 		return nil
 	}
 
-	*this = make(IntMap)
-	for _, v := range infoList {
-		list := strings.Split(strings.TrimSpace(v), COMMA)
+	parsed := make(IntMap)
+	for _, item := range infoList {
+		list := strings.Split(strings.TrimSpace(item), COMMA)
 		if len(list) != 2 {
-			return errors.New(v + "IntMap 属性信息格式错误")
+			return errors.New(item + "IntMap 属性信息格式错误")
 		}
 
 		k, err := strconv.Atoi(list[0])
 		if err != nil {
 			return err
 		}
-		if _, ok := (*this)[k]; ok {
-			return errors.New(v + "IntMap 属性重复")
+		if _, ok := parsed[k]; ok {
+			return errors.New(item + "IntMap 属性重复")
 		}
-		v, err := strconv.Atoi(list[1])
+		val, err := strconv.Atoi(list[1])
 		if err != nil {
 			return err
 		}
-		(*this)[k] = v
+		parsed[k] = val
 	}
+	*this = parsed
 	//fmt.Printf("decode string is %s intmap:%v", str, *this)
 	return nil
 
@@ -215,8 +216,11 @@ func (this *StringSlice2) Decode(str string) error {
 
 func DecodeConfValues(obj interface{}, gameConfigs map[string]*GlobalBaseCfg) error {
 	objT := reflect.TypeOf(obj)
+	if objT == nil {
+		return fmt.Errorf("obj is nil")
+	}
 	objV := reflect.ValueOf(obj)
-	if !(objT.Kind() == reflect.Ptr && objT.Elem().Kind() == reflect.Struct) {
+	if !(objT.Kind() == reflect.Ptr && objT.Elem().Kind() == reflect.Struct) || objV.IsNil() {
 		return fmt.Errorf("%v must be a struct pointer", obj)
 	}
 	var values = make(map[string]string, 0)

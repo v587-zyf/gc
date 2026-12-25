@@ -5,100 +5,129 @@ import (
 	"time"
 )
 
-// _Work 一个循环的计时工作
 type _Work struct {
-	Timer *time.Timer
-	Func  func()
-	Time  time.Duration
-
-	//关闭通道
-	CloseChan chan struct{}
+	mu        sync.Mutex
+	interval  time.Duration
+	fn        func()
+	stopCh    chan struct{}
+	resetCh   chan time.Duration
+	closeOnce sync.Once
 }
 
-// Stop 停止工作
-func (t *_Work) Stop() {
-	t.CloseChan <- struct{}{}
-}
-
-// Reset 重新计时
-func (t *_Work) Reset(ti time.Duration) {
-	if t.Timer == nil {
-		return
+func (w *_Work) getInterval() time.Duration {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.interval <= 0 {
+		return time.Millisecond
 	}
-
-	t.Time = ti
-	t.Timer.Reset(t.Time)
+	return w.interval
 }
 
-// Work 开始工作
-func (t *_Work) Work() {
-	defer func() {
-		t.Timer.Stop()
-	}()
+// Stop 停止该定时任务，可重复调用且不阻塞。
+func (w *_Work) Stop() {
+	w.closeOnce.Do(func() { close(w.stopCh) })
+}
 
-	t.Timer = time.NewTimer(t.Time)
+// Reset 更新下一次触发间隔。
+func (w *_Work) Reset(ti time.Duration) {
+	w.mu.Lock()
+	w.interval = ti
+	w.mu.Unlock()
+	select {
+	case w.resetCh <- ti:
+	default:
+		// 已有待处理的 reset，丢弃旧的。
+		select {
+		case <-w.resetCh:
+		default:
+		}
+		select {
+		case w.resetCh <- ti:
+		default:
+		}
+	}
+}
+
+func (w *_Work) run() {
+	timer := time.NewTimer(w.getInterval())
+	defer timer.Stop()
+
 	for {
 		select {
-		case <-t.Timer.C:
-			t.Func()
-			t.Timer.Reset(t.Time)
-			break
-		case <-t.CloseChan:
+		case <-timer.C:
+			w.mu.Lock()
+			fn := w.fn
+			interval := w.interval
+			w.mu.Unlock()
+			if fn != nil {
+				fn()
+			}
+			if interval <= 0 {
+				interval = time.Millisecond
+			}
+			timer.Reset(interval)
+		case d := <-w.resetCh:
+			if d <= 0 {
+				d = time.Millisecond
+			}
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			timer.Reset(d)
+		case <-w.stopCh:
 			return
 		}
 	}
 }
 
-// TimeWork 计时工作
+// TimeWork 定时器容器。
 type TimeWork struct {
 	mWorks   map[int32]*_Work
 	mWorksCS sync.Mutex
 }
 
-// NewTimeWork 新建一个计时工作
 func NewTimeWork() *TimeWork {
 	return &TimeWork{
 		mWorks: make(map[int32]*_Work),
 	}
 }
 
-// Start 开启工作
+// Start 启动定时任务，同 id 已存在则替换。
 func (t *TimeWork) Start(id int32, fun func(), ti time.Duration) {
 	t.mWorksCS.Lock()
-	defer t.mWorksCS.Unlock()
-
-	work, ok := t.mWorks[id]
-	if ok {
-		work.Stop()
-		delete(t.mWorks, id)
+	if old, ok := t.mWorks[id]; ok {
+		old.Stop()
 	}
 
-	work = &_Work{
-		Func:      fun,
-		Time:      ti,
-		CloseChan: make(chan struct{}, 1),
+	work := &_Work{
+		interval: ti,
+		fn:       fun,
+		stopCh:   make(chan struct{}),
+		resetCh:  make(chan time.Duration, 1),
 	}
-	go work.Work()
-
 	t.mWorks[id] = work
+	t.mWorksCS.Unlock()
+
+	go work.run()
 }
 
-// Stop 关闭某个id的计时器任务
+// Stop 关闭某个 id 的定时任务。
 func (t *TimeWork) Stop(id int32) {
 	t.mWorksCS.Lock()
 	defer t.mWorksCS.Unlock()
 
 	work, ok := t.mWorks[id]
 	if !ok {
-		// 未找到
 		return
 	}
-
 	work.Stop()
 	delete(t.mWorks, id)
 }
 
-// Close 关闭所有
+// Close 关闭全部定时任务。
 func (t *TimeWork) Close() {
 	t.mWorksCS.Lock()
 	defer t.mWorksCS.Unlock()
@@ -106,20 +135,16 @@ func (t *TimeWork) Close() {
 	for _, work := range t.mWorks {
 		work.Stop()
 	}
-
 	t.mWorks = make(map[int32]*_Work)
 }
 
-// Reset 重置时间间隔
+// Reset 重置某 id 的触发间隔。
 func (t *TimeWork) Reset(id int32, ti time.Duration) {
 	t.mWorksCS.Lock()
-	defer t.mWorksCS.Unlock()
-
 	work, ok := t.mWorks[id]
+	t.mWorksCS.Unlock()
 	if !ok {
-		// 未找到
 		return
 	}
-
 	work.Reset(ti)
 }

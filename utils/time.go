@@ -38,22 +38,21 @@ func GetYearMonth(t time.Time) int {
 	return date
 }
 
-// IsLastDayOfMonth 检查当前时间是否是所在月份的最后一天
+// IsLastDayOfMonth 检查时间是否为当月最后一天。
 func IsLastDayOfMonth(t time.Time) bool {
 	year, month, _ := t.Date()
 	lastDayOfMonth := time.Date(year, month+1, 0, 0, 0, 0, 0, t.Location())
 	return t.YearDay() == lastDayOfMonth.YearDay()
 }
 
-// IsToday 检查给定的时间戳是否表示今天的日期
+// IsToday 按本地日期判断秒级时间戳是否为今天。
 func IsToday(timestamp int64) bool {
-	now := time.Now().Unix()
+	now := time.Now()
 	t := time.Unix(timestamp, 0)
-	today := time.Unix(now, 0).Truncate(24 * time.Hour)
-	return t.Truncate(24 * time.Hour).Equal(today)
+	return t.Year() == now.Year() && t.YearDay() == now.YearDay()
 }
 
-// IsYesterday 判断给定的时间是否是昨天
+// IsYesterday 判断给的时间是否为昨天。
 func IsYesterday(t time.Time) bool {
 	now := time.Now()
 	yesterday := now.AddDate(0, 0, -1)
@@ -68,13 +67,16 @@ func IsPreviousDay(t time.Time) bool {
 		(t.Year() == yesterday.Year() && t.YearDay() <= yesterday.YearDay())
 }
 
-// 用字符串格式化时间
+// GetTimeByData 按字符串格式解析时间。
 func GetTimeByData(dateStr string) (time.Time, error) {
-	loc, _ := time.LoadLocation("Local")
+	loc, err := time.LoadLocation("Local")
+	if err != nil {
+		loc = time.Local
+	}
 	return time.ParseInLocation("2006-01-02 15:04:05", dateStr, loc)
 }
 
-// 获取指定时间到现在多少天
+// GetTheDays 获取指定时间到今天的开服天数（含首日）。
 func GetTheDays(startTime time.Time) int {
 	startTimeZeroTime := GetZeroTime(startTime).Unix()
 	nowTime := time.Now()
@@ -83,35 +85,36 @@ func GetTheDays(startTime time.Time) int {
 	return int(openDays)
 }
 
-// 获取0点时间
+// GetZeroTime 获取0点时间。
 func GetZeroTime(t time.Time) time.Time {
 	year, month, day := t.Date()
 	return time.Date(year, month, day, 0, 0, 0, 0, time.Local)
 }
 
-// 获取传入时间的零点时刻的时间戳
+// GetZeroTimeInt64 获取本地时区0点时间戳。
 func GetZeroTimeInt64(t time.Time) int64 {
-	ts, _ := time.Parse("2006-01-02", t.Format("2006-01-02"))
-	return ts.Unix()
+	return GetZeroTime(t).Unix()
 }
 
-// 时间转换为int 如(20230101)
+// GetDateInt 时间转为int 型(20230101)。
 func GetDateInt(t time.Time) int {
 	y, m, d := t.Date()
 	date := y*10000 + int(m)*100 + d
 	return date
 }
 
-// 获取两个时间差多少小时
+// GetHourDiffer 获取两个时间相差的小时数；任一解析失败返回 0。
 func GetHourDiffer(startTime, endTime string) int64 {
-	var hour int64
 	t1, err := time.ParseInLocation("2006-01-02 15:04:05", startTime, time.Local)
-	t2, err := time.ParseInLocation("2006-01-02 15:04:05", endTime, time.Local)
-	if err == nil && t1.Before(t2) {
-		diff := t2.Unix() - t1.Unix()
-		hour = diff / 3600
-		return hour
-	} else {
-		return hour
+	if err != nil {
+		return 0
 	}
+	t2, err := time.ParseInLocation("2006-01-02 15:04:05", endTime, time.Local)
+	if err != nil {
+		return 0
+	}
+	if t1.Before(t2) {
+		return (t2.Unix() - t1.Unix()) / 3600
+	}
+	return 0
 }

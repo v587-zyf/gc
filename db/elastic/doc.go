@@ -2,6 +2,7 @@ package elastic
 
 import (
 	"context"
+
 	"github.com/olivere/elastic/v7"
 )
 
@@ -17,8 +18,14 @@ func Init(ctx context.Context, opts ...any) (err error) {
 }
 
 func Get() *elastic.Client {
+	if defElastic == nil {
+		return nil
+	}
 	return defElastic.Get()
 }
 func GetCtx() context.Context {
-	return defElastic.ctx
+	if defElastic == nil {
+		return nil
+	}
+	return defElastic.GetCtx()
 }

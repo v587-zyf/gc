@@ -2,6 +2,7 @@ package tg_bot_api
 
 import (
 	"context"
+
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 	"github.com/v587-zyf/gc/log"
 	"go.uber.org/zap"
@@ -25,10 +26,21 @@ func NewTgBot() *TgBot {
 }
 
 func (t *TgBot) Init(ctx context.Context, option ...any) (err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if t.cancel != nil {
+		t.cancel()
+	}
 	t.ctx, t.cancel = context.WithCancel(ctx)
 
 	for _, opt := range option {
-		opt.(Option)(t.options)
+		switch o := opt.(type) {
+		case Option:
+			o(t.options)
+		case func(*TgBotOption):
+			o(t.options)
+		}
 	}
 
 	t.Bot, err = tgbotapi.NewBotAPI(t.options.token)
@@ -48,7 +60,7 @@ func (t *TgBot) GetCtx() context.Context {
 	return t.ctx
 }
 
-/* 获取玩家头像 && 下载下来
+/* 获取头像信息 && 下载头像
  * tgUpCfg := tgbotapi.UserProfilePhotosConfig{
 		UserID: int64(tgUser.UserID),
 		Limit:  1,

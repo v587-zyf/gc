@@ -2,6 +2,7 @@ package mongo
 
 import (
 	"context"
+
 	"github.com/qiniu/qmgo"
 )
 
@@ -23,14 +24,23 @@ func NewMongo() *Mongo {
 }
 
 func (m *Mongo) Init(ctx context.Context, opts ...any) (err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if m.cancel != nil {
+		m.cancel()
+	}
 	m.ctx, m.cancel = context.WithCancel(ctx)
-	if len(opts) > 0 {
-		for _, opt := range opts {
-			opt.(Option)(m.options)
+	for _, opt := range opts {
+		switch o := opt.(type) {
+		case Option:
+			o(m.options)
+		case func(*MongoOption):
+			o(m.options)
 		}
 	}
 
-	m.client, err = qmgo.NewClient(context.Background(), &qmgo.Config{Uri: m.options.uri})
+	m.client, err = qmgo.NewClient(m.ctx, &qmgo.Config{Uri: m.options.uri})
 	if err != nil {
 		return err
 	}
@@ -40,11 +50,23 @@ func (m *Mongo) Init(ctx context.Context, opts ...any) (err error) {
 	}
 
 	if err = m.client.Ping(10); err != nil {
+		_ = m.client.Close(m.ctx)
+		m.client = nil
 		return err
 	}
 
 	return nil
 }
+
+func (m *Mongo) Close() {
+	if m.cancel != nil {
+		m.cancel()
+	}
+	if m.client != nil {
+		_ = m.client.Close(m.ctx)
+	}
+}
+
 func (m *Mongo) Get() *qmgo.Client {
 	return m.client
 }
@@ -55,9 +77,15 @@ func (m *Mongo) GetCtx() context.Context {
 	return m.ctx
 }
 func (m *Mongo) DB(dbName string) *qmgo.Database {
+	if m.client == nil {
+		return nil
+	}
 	return m.client.Database(dbName)
 }
 
 func (m *Mongo) Collection(colName string) *qmgo.Collection {
+	if m.db == nil {
+		return nil
+	}
 	return m.db.Collection(colName)
 }

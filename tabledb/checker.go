@@ -29,6 +29,9 @@ func newTagChecker(fn func(a ...any) bool, desc string) tagChecker {
 }
 
 func (t *TableDb) checkFunc(value any) (bool, []string) {
+	if value == nil {
+		return false, nil
+	}
 	allErrorMsg := make([]string, 0)
 	hasCheck := false
 	//如果结构体实现了Checkable
@@ -41,7 +44,7 @@ func (t *TableDb) checkFunc(value any) (bool, []string) {
 	}
 	//如果，去检查Tag 中配置的检查
 	typeValue := reflect.ValueOf(value)
-	if t.hasTagCheck(typeValue) {
+	if typeValue.IsValid() && t.hasTagCheck(typeValue) {
 		err := t.checkOneDataMember(typeValue)
 		if err != nil {
 			allErrorMsg = append(allErrorMsg, "Struct:"+reflect.TypeOf(value).String()+" "+err.Error())
@@ -52,8 +55,34 @@ func (t *TableDb) checkFunc(value any) (bool, []string) {
 }
 
 func (t *TableDb) checkTableBase() error {
+	if iTdb == nil {
+		return nil
+	}
 	allErrorMsg := make([]string, 0)
-	gameDbBaseValueOf := reflect.ValueOf(reflect.ValueOf(iTdb).Elem().FieldByName("TableBase").Interface()).Elem()
+	tdbValue := reflect.ValueOf(iTdb)
+	if tdbValue.Kind() == reflect.Ptr {
+		if tdbValue.IsNil() {
+			return nil
+		}
+		tdbValue = tdbValue.Elem()
+	}
+	if tdbValue.Kind() != reflect.Struct {
+		return nil
+	}
+	tableBaseField := tdbValue.FieldByName("TableBase")
+	if !tableBaseField.IsValid() {
+		return nil
+	}
+	if tableBaseField.Kind() == reflect.Ptr {
+		if tableBaseField.IsNil() {
+			return nil
+		}
+		tableBaseField = tableBaseField.Elem()
+	}
+	if tableBaseField.Kind() != reflect.Struct {
+		return nil
+	}
+	gameDbBaseValueOf := tableBaseField
 
 	for j := 0; j < gameDbBaseValueOf.NumField(); j++ {
 		f := gameDbBaseValueOf.Field(j)
@@ -80,7 +109,14 @@ func (t *TableDb) checkTableBase() error {
 }
 
 func (t *TableDb) checkAllViaObj(objBeChecker any) error {
-	values := reflect.ValueOf(objBeChecker).Elem()
+	if objBeChecker == nil {
+		return errors.New("check obj is nil")
+	}
+	objV := reflect.ValueOf(objBeChecker)
+	if objV.Kind() != reflect.Ptr || objV.IsNil() || objV.Elem().Kind() != reflect.Struct {
+		return errors.New("check obj must be a non-nil struct pointer")
+	}
+	values := objV.Elem()
 
 	allErrorMsg := make([]string, 0)
 
@@ -130,11 +166,21 @@ func (t *TableDb) checkAllViaObj(objBeChecker any) error {
 	return errors.New(strings.Join(allErrorMsg, "\n"))
 }
 func (t *TableDb) hasTagCheck(v reflect.Value) bool {
-	if (v.Kind() == reflect.Interface || v.Kind() == reflect.Ptr) && v.Elem().Kind() == reflect.Struct {
-		for j := 0; j < v.Elem().NumField(); j++ {
-			if len(v.Elem().Type().Field(j).Tag.Get("checker")) > 0 {
-				return true
-			}
+	if !v.IsValid() {
+		return false
+	}
+	if v.Kind() == reflect.Interface || v.Kind() == reflect.Ptr {
+		if v.IsNil() {
+			return false
+		}
+		v = v.Elem()
+	}
+	if v.Kind() != reflect.Struct {
+		return false
+	}
+	for j := 0; j < v.NumField(); j++ {
+		if len(v.Type().Field(j).Tag.Get("checker")) > 0 {
+			return true
 		}
 	}
 	return false
@@ -170,11 +216,20 @@ func (t *TableDb) checkOneDataMember(v reflect.Value) error {
 	errMsgsSlice := make([]string, 0)
 	errMsgs := &errMsgsSlice
 
-	if (v.Kind() == reflect.Interface || v.Kind() == reflect.Ptr) && v.Elem().Kind() == reflect.Struct {
-		for j := 0; j < v.Elem().NumField(); j++ {
-			checkerName := v.Elem().Type().Field(j).Tag.Get("checker")
-			fieldType := v.Elem().Type().Field(j).Type.Name()
-			fieldName := v.Elem().Type().Field(j).Name
+	if !v.IsValid() {
+		return nil
+	}
+	if v.Kind() == reflect.Interface || v.Kind() == reflect.Ptr {
+		if v.IsNil() {
+			return nil
+		}
+		v = v.Elem()
+	}
+	if v.Kind() == reflect.Struct {
+		for j := 0; j < v.NumField(); j++ {
+			checkerName := v.Type().Field(j).Tag.Get("checker")
+			fieldType := v.Type().Field(j).Type.Name()
+			fieldName := v.Type().Field(j).Name
 			checkerName = strings.TrimSpace(checkerName)
 			if len(checkerName) < 1 {
 				continue
@@ -193,34 +248,33 @@ func (t *TableDb) checkOneDataMember(v reflect.Value) error {
 
 			switch fieldType {
 			case "int":
-				id := int(v.Elem().Field(j).Int())
+				id := int(v.Field(j).Int())
 				if id == 0 {
 					continue
 				}
 				checkOneId(errMsgs, tagc, fieldName, id)
 			case "IntSlice":
-				data := v.Elem().Field(j).Interface().(IntSlice)
+				data := v.Field(j).Interface().(IntSlice)
 				for m := 0; m < len(data); m++ {
 					checkOneId(errMsgs, tagc, fieldName, data[m])
 				}
 			case "IntMap":
-				data := v.Elem().Field(j).Interface().(IntMap)
+				data := v.Field(j).Interface().(IntMap)
 				for k, v := range data {
 					checkOneId(errMsgs, tagc, fieldName, k, v)
 				}
 			case "string":
-				str := v.Elem().Field(j).String()
+				str := v.Field(j).String()
 				checkOneId(errMsgs, tagc, fieldName, str, checkerNameExtra)
 			case "StringSlice":
-				data := v.Elem().Field(j).Interface().(StringSlice)
+				data := v.Field(j).Interface().(StringSlice)
 				for m := 0; m < len(data); m++ {
 					checkOneId(errMsgs, tagc, fieldName, data[m], checkerNameExtra)
 				}
 			case "MedalCheckId":
-				id := int(v.Elem().Field(j).Int())
+				id := int(v.Field(j).Int())
 				checkOneId(errMsgs, tagc, fieldName, id)
 			default:
-				//fmt.Printf("fieldType = %+v no handler ,for fieldName %s \n", fieldType, fieldName)
 			}
 		}
 	}
@@ -260,6 +314,6 @@ func conditionExist(args ...any) bool {
 }
 func checkOneId(errMsgs *[]string, tc tagChecker, fieldName string, args ...any) {
 	if !tc.fn(args...) {
-		*errMsgs = append(*errMsgs, fmt.Sprintf("字段 %s 在%v", fieldName, fmt.Sprintf(tc.desc, args)))
+		*errMsgs = append(*errMsgs, fmt.Sprintf("字段 %s 在%v", fieldName, fmt.Sprintf(tc.desc, args...)))
 	}
 }

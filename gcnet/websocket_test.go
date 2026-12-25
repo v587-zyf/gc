@@ -3,6 +3,7 @@ package gcnet
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"github.com/gorilla/websocket"
 	"github.com/v587-zyf/gc/buffer_pool"
 	"github.com/v587-zyf/gc/gcnet/ws_handler"
@@ -40,7 +41,9 @@ func TestConcurrentWebSocketRequests(t *testing.T) {
 		t.Errorf("Failed to initialize buffer pool: %v", err)
 		return
 	}
-	if err = log.Init(ctx, log.WithSerName("Test"), log.WithSkipCaller(2)); err != nil {
+	logDir := t.TempDir()
+	if err = log.Init(ctx, log.WithSerName("Test"), log.WithSkipCaller(2),
+		log.WithInfoPath(filepath.ToSlash(logDir)), log.WithErrPath(filepath.ToSlash(logDir))); err != nil {
 		panic("Log Init err" + err.Error())
 	}
 	if err = ws_handler.Init(ctx, ws_handler.WithName("Test"), ws_handler.WithRecvFn(Recv)); err != nil {

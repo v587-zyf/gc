@@ -1,11 +1,10 @@
 package worker_pool
 
 import (
-	"github.com/v587-zyf/gc/iface"
-	"github.com/v587-zyf/gc/log"
-	"go.uber.org/zap"
 	"runtime"
 	"time"
+
+	"github.com/v587-zyf/gc/iface"
 )
 
 type worker struct {
@@ -13,38 +12,27 @@ type worker struct {
 	lastUseTime time.Time
 }
 
-func (w *worker) run(p *WorkerPool) {
+func (w *worker) exec(p *WorkerPool, task iface.ITask) {
 	defer func() {
 		if r := recover(); r != nil {
-			var errField zap.Field
-			if err, ok := r.(error); ok {
-				errField = zap.String("err", err.Error())
-			} else if err, ok := r.(string); ok {
-				errField = zap.String("err", err)
-			} else {
-				errField = zap.Any("err", r)
-			}
-
-			stackBuf := make([]byte, 896)
-			stackLen := runtime.Stack(stackBuf, true)
-
-			log.Error("worker panic", errField, zap.ByteString("stack", stackBuf[:stackLen]))
-			return
+			buf := make([]byte, 4096)
+			n := runtime.Stack(buf, false)
+			p.handleErr("worker task panic", r, buf[:n])
 		}
 	}()
+	task.Do()
+}
 
-LOOP:
+func (w *worker) run(p *WorkerPool) {
 	for {
-		select {
-		case data := <-w.task:
-			if data == nil {
-				break LOOP
-			}
-			data.Do()
+		data, ok := <-w.task
+		if !ok || data == nil {
+			return
 		}
+		w.exec(p, data)
 
 		if !p.release(w) {
-			break
+			return
 		}
 	}
 }

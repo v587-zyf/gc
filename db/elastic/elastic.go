@@ -3,10 +3,11 @@ package elastic
 import (
 	"context"
 	"fmt"
-	"github.com/olivere/elastic/v7"
 	"log"
 	"os"
 	"time"
+
+	"github.com/olivere/elastic/v7"
 )
 
 type Elastic struct {
@@ -27,10 +28,19 @@ func NewElastic() *Elastic {
 }
 
 func (e *Elastic) Init(ctx context.Context, opts ...any) (err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if e.cancel != nil {
+		e.cancel()
+	}
 	e.ctx, e.cancel = context.WithCancel(ctx)
-	if len(opts) > 0 {
-		for _, opt := range opts {
-			opt.(Option)(e.options)
+	for _, opt := range opts {
+		switch o := opt.(type) {
+		case Option:
+			o(e.options)
+		case func(*ElasticOption):
+			o(e.options)
 		}
 	}
 
@@ -41,17 +51,17 @@ func (e *Elastic) Init(ctx context.Context, opts ...any) (err error) {
 		linkUrl = fmt.Sprintf("http://%s:%d", e.options.host, e.options.port)
 	}
 	esopts := []elastic.ClientOptionFunc{
-		// elasticsearch 服务地址，多个服务地址使用逗号分隔
+		// elasticsearch 地址，多个地址使用逗号分隔
 		elastic.SetURL(linkUrl),
-		// 启用gzip压缩
+		// 开启gzip压缩
 		elastic.SetGzip(true),
-		// 设置监控检查时间间隔
+		// 设置健康检查间隔
 		elastic.SetHealthcheckInterval(10 * time.Second),
 		// 设置错误日志输出
 		elastic.SetErrorLog(log.New(os.Stderr, "ELASTIC ", log.LstdFlags)),
 		// 设置info日志输出
 		elastic.SetInfoLog(log.New(os.Stdout, "", log.LstdFlags)),
-		// 设置嗅探功能
+		// 禁用集群嗅探
 		elastic.SetSniff(false),
 	}
 	if e.options.userName != "" && e.options.password != "" {
@@ -63,18 +73,12 @@ func (e *Elastic) Init(ctx context.Context, opts ...any) (err error) {
 		return
 	}
 
-	_, _, err = e.client.Ping(e.options.host).Do(context.Background())
+	// 使用配置的节点地址做健康检查
+	_, _, err = e.client.Ping(linkUrl).Do(e.ctx)
 	if err != nil {
 		log.Printf("elastic connection error: %v\n", err)
 		return
 	}
-	//fmt.Printf("Elasticsearch returned with code %d and version %s\n", code, info.Version.Number)
-	//
-	//esVersion, err := e.client.ElasticsearchVersion(e.options.host)
-	//if err != nil {
-	//	panic(err)
-	//}
-	//fmt.Printf("Elasticsearch version %s\n", esVersion)
 	return
 }
 

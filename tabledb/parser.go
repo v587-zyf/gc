@@ -37,7 +37,13 @@ type Decoder interface {
 }
 
 func ReadXlsxSheet(sheet *xlsx.Sheet, obj interface{}, startRow int, startCol int, groupFinder func(groupName string, fieldName string) (int, error)) ([]interface{}, error) {
+	if sheet == nil {
+		return nil, errors.New("sheet is nil")
+	}
 	objT := reflect.TypeOf(obj)
+	if objT == nil {
+		return nil, errors.New("readSheet must pass a struct type")
+	}
 
 	if !(objT.Kind() == reflect.Ptr && objT.Elem().Kind() == reflect.Struct) {
 		return nil, errors.New("readSheet must pass a struct type")
@@ -140,12 +146,15 @@ func ReadXlsxSheet(sheet *xlsx.Sheet, obj interface{}, startRow int, startCol in
 			if fieldInfo == nil {
 				continue
 			}
+			if cell == nil {
+				continue
+			}
 			cellString, err := cell.FormattedValue()
 			if err != nil {
 				return nil, fmt.Errorf("get column %s error for sheet %s,err:%v,cell:%v", fieldInfo.ColName, sheet.Name, err, cell)
 			}
 			cellString = strings.TrimSpace(cellString)
-			if j == startCol && i >= startRow && (cell == nil || len(cellString) == 0) {
+			if j == startCol-1 && i >= startRow && (cell == nil || len(cellString) == 0) {
 				goto exit //finish when meet first empty row (the first column of this row is empty)
 			}
 			if j > maxColumnIndex {

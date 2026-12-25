@@ -14,8 +14,18 @@ func (a *Array[T]) Scan(value any) error {
 	if a == nil {
 		return errors.New("Array[T]: Scan called on nil pointer")
 	}
-	bytes, ok := value.([]byte)
-	if !ok {
+	if value == nil {
+		var zero []T
+		*a = zero
+		return nil
+	}
+	var bytes []byte
+	switch v := value.(type) {
+	case []byte:
+		bytes = v
+	case string:
+		bytes = []byte(v)
+	default:
 		return fmt.Errorf("failed to unmarshal json value: %v", value)
 	}
 	var temp []T
@@ -45,8 +55,13 @@ func (m *Map[K, V]) Scan(input any) error {
 		*m = make(Map[K, V])
 		return nil
 	}
-	bytes, ok := input.([]byte)
-	if !ok {
+	var bytes []byte
+	switch v := input.(type) {
+	case []byte:
+		bytes = v
+	case string:
+		bytes = []byte(v)
+	default:
 		return fmt.Errorf("type assertion to []byte failed: %v", input)
 	}
 	var temp Map[K, V]

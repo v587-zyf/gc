@@ -90,19 +90,28 @@ func NewAOIManager(minX, maxX, cntX, minY, maxY, cntY int) *AOIManager {
 
 // 得到每个格子在X轴方向的宽度
 func (aoiMgr *AOIManager) gridWidth() int {
+	if aoiMgr.CntX <= 0 {
+		return 0
+	}
 	return (aoiMgr.MaxX - aoiMgr.MinX) / aoiMgr.CntX
 }
 
 // 得到每个格子在Y轴方向的长度
 func (aoiMgr *AOIManager) gridLength() int {
+	if aoiMgr.CntY <= 0 {
+		return 0
+	}
 	return (aoiMgr.MaxY - aoiMgr.MinY) / aoiMgr.CntY
 }
 
 // 根据各自GID得到周边格子ID集合 九宫格
 func (aoiMgr *AOIManager) GetSurroundGridByGid(gID int) (grids []*Point) {
+	if aoiMgr == nil || aoiMgr.CntX <= 0 || aoiMgr.CntY <= 0 {
+		return
+	}
 	// 当前id是否在AOIManager中
 	nowGrid, ok := aoiMgr.grids[gID]
-	if !ok {
+	if !ok || nowGrid == nil {
 		return
 	}
 
@@ -131,8 +140,8 @@ func (aoiMgr *AOIManager) GetSurroundGridByGid(gID int) (grids []*Point) {
 
 	// 遍历gIdsX每个格子的gid
 	for _, gid := range gIdsX {
-		// 得到当前格子Y轴编号 idy = id / ny
-		idy := gid / aoiMgr.CntY
+		// 得到当前格子Y轴编号 idy = id / nx
+		idy := gid / aoiMgr.CntX
 		// gid上边是否有格子
 		if idy > 0 {
 			grids = append(grids, aoiMgr.grids[gid-aoiMgr.CntX])
@@ -147,8 +156,23 @@ func (aoiMgr *AOIManager) GetSurroundGridByGid(gID int) (grids []*Point) {
 }
 
 func (aoiMgr *AOIManager) GetGidByPos(x, y float32) int {
-	idx := (int(x) - aoiMgr.MinX) / aoiMgr.gridWidth()
-	idy := (int(y) - aoiMgr.MinY) / aoiMgr.gridLength()
+	w := aoiMgr.gridWidth()
+	h := aoiMgr.gridLength()
+	if w <= 0 || h <= 0 {
+		return -1
+	}
+	idx := (int(x) - aoiMgr.MinX) / w
+	idy := (int(y) - aoiMgr.MinY) / h
+	if idx < 0 {
+		idx = 0
+	} else if idx >= aoiMgr.CntX {
+		idx = aoiMgr.CntX - 1
+	}
+	if idy < 0 {
+		idy = 0
+	} else if idy >= aoiMgr.CntY {
+		idy = aoiMgr.CntY - 1
+	}
 
 	return idy*aoiMgr.CntX + idx
 }
@@ -163,6 +187,9 @@ func (aoiMgr *AOIManager) GetObjsSByPos(x, y float32) map[iface.TileType]int {
 	tileMap := make(map[iface.TileType]int)
 	// 将九宫格信息累加到objs
 	for _, grid := range grids {
+		if grid == nil {
+			continue
+		}
 		for tileType := range grid.GetObjs() {
 			tileMap[tileType]++
 		}
@@ -175,31 +202,41 @@ func (aoiMgr *AOIManager) GetObjsSByPos(x, y float32) map[iface.TileType]int {
 
 // 添加一个element到格子中
 func (aoiMgr *AOIManager) AddEleToGrid(gid int, t iface.TileType) {
-	aoiMgr.grids[gid].AddObj(t)
+	if grid := aoiMgr.grids[gid]; grid != nil {
+		grid.AddObj(t)
+	}
 }
 
 // 删除格子中一个obj
 func (aoiMgr *AOIManager) RemoveFromEidAndGid(gid int, t iface.TileType) {
-	aoiMgr.grids[gid].RemoveObj(t)
+	if grid := aoiMgr.grids[gid]; grid != nil {
+		grid.RemoveObj(t)
+	}
 }
 
 // 通过GID获取全部obj
 func (aoiMgr *AOIManager) GetEleIdsByGid(gid int) map[iface.TileType]struct{} {
-	return aoiMgr.grids[gid].GetObjs()
+	grid := aoiMgr.grids[gid]
+	if grid == nil {
+		return nil
+	}
+	return grid.GetObjs()
 }
 
 // 通过坐标将obj添加到格子
 func (aoiMgr *AOIManager) AddToGridByPos(t iface.TileType, x, y float32) {
 	gID := aoiMgr.GetGidByPos(x, y)
-	grid := aoiMgr.grids[gID]
-	grid.AddObj(t)
+	if grid := aoiMgr.grids[gID]; grid != nil {
+		grid.AddObj(t)
+	}
 }
 
 // 通过坐标删除格子中一个obj
 func (aoiMgr *AOIManager) RemoveFromPos(t iface.TileType, x, y float32) {
 	gID := aoiMgr.GetGidByPos(x, y)
-	grid := aoiMgr.grids[gID]
-	grid.RemoveObj(t)
+	if grid := aoiMgr.grids[gID]; grid != nil {
+		grid.RemoveObj(t)
+	}
 }
 
 // 试调专用-打印格子信息

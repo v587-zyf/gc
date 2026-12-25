@@ -7,13 +7,27 @@ import (
 )
 
 func GetFunctionName(i interface{}) string {
-
-	return runtime.FuncForPC(reflect.ValueOf(i).Pointer()).Name()
+	if i == nil {
+		return ""
+	}
+	v := reflect.ValueOf(i)
+	if v.Kind() != reflect.Func || v.IsNil() {
+		return ""
+	}
+	fn := runtime.FuncForPC(v.Pointer())
+	if fn == nil {
+		return ""
+	}
+	return fn.Name()
 }
 
 func GetFunNameByCaller(l int) (string, int) {
 	pc, _, line, _ := runtime.Caller(l)
-	name := runtime.FuncForPC(pc).Name()
+	fn := runtime.FuncForPC(pc)
+	if fn == nil {
+		return "", line
+	}
+	name := fn.Name()
 	split := strings.Split(name, ".")
 	return split[len(split)-1], line
 }

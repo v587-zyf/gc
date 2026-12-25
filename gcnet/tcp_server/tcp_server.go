@@ -1,4 +1,4 @@
-package tcp_server
+﻿package tcp_server
 
 import (
 	"context"
@@ -6,7 +6,7 @@ import (
 	"github.com/v587-zyf/gc/gcnet/tcp_session_mgr"
 	"github.com/v587-zyf/gc/log"
 	"go.uber.org/zap"
-	"kernel/tools"
+	"github.com/v587-zyf/gc/utils"
 	"net"
 	"sync"
 )
@@ -31,6 +31,9 @@ func NewTcpServer() *TcpServer {
 }
 
 func (s *TcpServer) Init(ctx context.Context, option ...Option) (err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	s.ctx, s.cancel = context.WithCancel(ctx)
 
 	for _, opt := range option {
@@ -47,9 +50,17 @@ func (s *TcpServer) Init(ctx context.Context, option ...Option) (err error) {
 }
 
 func (s *TcpServer) Start() {
+	if s.listener == nil {
+		log.Error("tcp_server listener not initialized")
+		return
+	}
+	utils.GoSafe("tcp_server session mgr", func() {
+		tcp_session_mgr.GetSessionMgr().Start()
+	})
+
 	s.wg.Add(1)
 
-	go tools.GoSafe("tcp_server start listen", func() {
+	utils.GoSafe("tcp_server start listen", func() {
 		defer s.wg.Done()
 
 	LOOP:
@@ -59,11 +70,10 @@ func (s *TcpServer) Start() {
 				//log.Error("tcp listen err", zap.Error(err))
 				break LOOP
 			}
-			ss := tcp_session.NewSession(context.Background(), c)
+			ss := tcp_session.NewSession(s.ctx, c)
 			ss.Hooks().OnMethod(s.options.method)
+			tcp_session_mgr.GetSessionMgr().RegisterCh <- ss
 			ss.Start()
-
-			tcp_session_mgr.GetSessionMgr().AllAdd(ss)
 		}
 	})
 
@@ -71,7 +81,12 @@ func (s *TcpServer) Start() {
 }
 
 func (s *TcpServer) Stop() {
-	s.listener.Close()
+	if s.cancel != nil {
+		s.cancel()
+	}
+	if s.listener != nil {
+		_ = s.listener.Close()
+	}
 }
 
 func (s *TcpServer) Wait() {

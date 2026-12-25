@@ -2,6 +2,7 @@ package utils
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -75,7 +76,7 @@ func (s IntSlice) Add(element int) IntSlice {
 	return append(s, element)
 }
 func (s IntSlice) AddUnique(element int) IntSlice {
-	if s.Index(element) < 0 {
+	if s.Index(element) >= 0 {
 		return s
 	}
 	return append(s, element)
@@ -267,11 +268,16 @@ func AnySlice2StringSlice(arr []any) []string {
 }
 
 // IntMap2ToString 将IntMap转换为字符串
-// 1,2;3,4;
+// 1,2;3,4; 按 key 升序输出，保证结果稳定。
 func IntMap2ToString(arr IntMap) string {
+	keys := make([]int, 0, len(arr))
+	for k := range arr {
+		keys = append(keys, k)
+	}
+	sort.Ints(keys)
 	slice1 := make([]string, 0, len(arr))
-	for k, v := range arr {
-		slice1 = append(slice1, fmt.Sprintf("%d,%d", k, v))
+	for _, k := range keys {
+		slice1 = append(slice1, fmt.Sprintf("%d,%d", k, arr[k]))
 	}
 	return strings.Join(slice1, ";")
 }

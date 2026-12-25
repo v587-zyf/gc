@@ -1,10 +1,11 @@
-package tcp_session_mgr
+﻿package tcp_session_mgr
 
 import (
-	"github.com/v587-zyf/gc/iface"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/v587-zyf/gc/iface"
 )
 
 var sessionMgr *SessionMgr
@@ -23,6 +24,8 @@ type SessionMgr struct {
 	RegisterCh   chan iface.ITcpSession
 	LoginCh      chan iface.ITcpSession
 	UnRegisterCh chan iface.ITcpSession
+
+	started atomic.Bool
 }
 
 func GetSessionMgr() *SessionMgr {
@@ -30,9 +33,11 @@ func GetSessionMgr() *SessionMgr {
 }
 
 func NewSessionMgr() *SessionMgr {
-	s := &SessionMgr{}
-
-	return s
+	return &SessionMgr{
+		RegisterCh:   make(chan iface.ITcpSession, 512),
+		LoginCh:      make(chan iface.ITcpSession, 512),
+		UnRegisterCh: make(chan iface.ITcpSession, 512),
+	}
 }
 
 func (s *SessionMgr) AllLength() int {
@@ -40,6 +45,9 @@ func (s *SessionMgr) AllLength() int {
 }
 
 func (s *SessionMgr) IsConn(ss iface.ITcpSession) (ok bool) {
+	if ss == nil {
+		return false
+	}
 	_, ok = s.allClients.Load(ss)
 
 	return
@@ -57,24 +65,37 @@ func (s *SessionMgr) GetAll() (allSS map[iface.ITcpSession]struct{}) {
 }
 
 func (s *SessionMgr) AllRange(fn func(ss iface.ITcpSession) (result bool)) {
+	if fn == nil {
+		return
+	}
 	s.allClients.Range(func(key, value any) bool {
-		ss := value.(iface.ITcpSession)
-		result := fn(ss)
-		if !result {
-			return false
+		ss, ok := key.(iface.ITcpSession)
+		if !ok || ss == nil {
+			ss, ok = value.(iface.ITcpSession)
 		}
-		return true
+		if !ok || ss == nil {
+			return true
+		}
+		return fn(ss)
 	})
 }
 
 func (s *SessionMgr) AllAdd(ss iface.ITcpSession) {
-	s.allClients.Store(ss, struct{}{})
-	atomic.AddInt64(&s.allClientN, 1)
+	if ss == nil {
+		return
+	}
+	if _, loaded := s.allClients.LoadOrStore(ss, struct{}{}); !loaded {
+		atomic.AddInt64(&s.allClientN, 1)
+	}
 }
 
 func (s *SessionMgr) AllDel(ss iface.ITcpSession) {
-	s.allClients.Delete(ss)
-	atomic.AddInt64(&s.allClientN, -1)
+	if ss == nil {
+		return
+	}
+	if _, loaded := s.allClients.LoadAndDelete(ss); loaded {
+		atomic.AddInt64(&s.allClientN, -1)
+	}
 }
 
 func (s *SessionMgr) OnlineLen() int {
@@ -82,24 +103,34 @@ func (s *SessionMgr) OnlineLen() int {
 }
 
 func (s *SessionMgr) OnlineAdd(userID uint64, ss iface.ITcpSession) {
-	s.onlineClients.Store(userID, ss)
-	atomic.AddInt64(&s.onlineClientN, 1)
+	if ss == nil {
+		return
+	}
+	if _, loaded := s.onlineClients.Swap(userID, ss); !loaded {
+		atomic.AddInt64(&s.onlineClientN, 1)
+	}
 }
 
 func (s *SessionMgr) OnlineDel(userID uint64) {
-	s.onlineClients.Delete(userID)
-	atomic.AddInt64(&s.onlineClientN, -1)
+	if _, loaded := s.onlineClients.LoadAndDelete(userID); loaded {
+		atomic.AddInt64(&s.onlineClientN, -1)
+	}
 }
 
 func (s *SessionMgr) OnlineGetOne(userID uint64) (ss iface.ITcpSession) {
 	if v, ok := s.onlineClients.Load(userID); ok {
-		ss = v.(iface.ITcpSession)
+		if cur, ok := v.(iface.ITcpSession); ok {
+			ss = cur
+		}
 	}
 
 	return
 }
 
 func (s *SessionMgr) OnlineOnce(userID uint64, fn func(ss iface.ITcpSession)) {
+	if fn == nil {
+		return
+	}
 	cli := s.OnlineGetOne(userID)
 	if cli == nil {
 		return
@@ -109,38 +140,59 @@ func (s *SessionMgr) OnlineOnce(userID uint64, fn func(ss iface.ITcpSession)) {
 }
 
 func (s *SessionMgr) OnlineRange(fn func(userID uint64, ss iface.ITcpSession)) {
+	if fn == nil {
+		return
+	}
 	s.onlineClients.Range(func(key, value any) bool {
-		userID := key.(uint64)
-		ss := value.(iface.ITcpSession)
+		userID, ok := key.(uint64)
+		if !ok {
+			return true
+		}
+		ss, ok := value.(iface.ITcpSession)
+		if !ok || ss == nil {
+			return true
+		}
 		fn(userID, ss)
 		return true
 	})
-
-	return
 }
 
 func (s *SessionMgr) IsOnline(userID uint64) (ss iface.ITcpSession, ok bool) {
-	if val, ok := s.onlineClients.Load(userID); ok {
-		ss = val.(iface.ITcpSession)
-		return ss, true
+	if val, loaded := s.onlineClients.Load(userID); loaded {
+		if cur, ok := val.(iface.ITcpSession); ok && cur != nil {
+			return cur, true
+		}
 	}
 	return
 }
 
 func (s *SessionMgr) Login(ss iface.ITcpSession) {
+	if ss == nil {
+		return
+	}
 	if s.IsConn(ss) {
 		s.OnlineAdd(ss.GetID(), ss)
 	}
 }
+
 func (s *SessionMgr) Disconnect(ss iface.ITcpSession) {
-	if ss.GetID() != 0 {
-		s.OnlineDel(ss.GetID())
+	if ss == nil {
+		return
+	}
+	if id := ss.GetID(); id != 0 {
+		// 仅当在线表里仍是当前会话时才移除，避免旧会话断开误删新登录会话。
+		if cur := s.OnlineGetOne(id); cur == ss {
+			s.OnlineDel(id)
+		}
 	}
 
 	s.AllDel(ss)
 }
 
 func (s *SessionMgr) Start() {
+	if !s.started.CompareAndSwap(false, true) {
+		return
+	}
 	for {
 		select {
 		case ss := <-s.RegisterCh:
@@ -158,11 +210,11 @@ func (s *SessionMgr) ClearTimeout() {
 
 	allClients := s.GetAll()
 	for session := range allClients {
-		var fn = func(args ...any) bool {
-			return session.IsHeartbeatTimeout(currentTime)
+		if session == nil {
+			continue
 		}
-		if session.CheckSomething(fn) {
-			session.Close()
+		if session.IsHeartbeatTimeout(currentTime) {
+			_ = session.Close()
 		}
 	}
 }

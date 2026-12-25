@@ -3,8 +3,9 @@ package rdb_single
 import (
 	"context"
 	"fmt"
-	"github.com/redis/go-redis/v9"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 )
 
 var defRedis *RedisSingle
@@ -19,21 +20,30 @@ func InitSingle(ctx context.Context, opts ...any) (err error) {
 }
 
 func Get() *redis.Client {
-	return defRedis.Get().(*redis.Client)
+	if defRedis == nil {
+		return nil
+	}
+	client, _ := defRedis.Get().(*redis.Client)
+	return client
 }
 
 func GetCtx() context.Context {
+	if defRedis == nil {
+		return nil
+	}
 	return defRedis.GetCtx()
 }
 
-// Locks 分布式锁 锁住需要锁的key 返回true加锁成功 false 加锁失败
+// GetLocker 分布式锁：抢锁成功返回 Locker，失败返回 nil。
 func GetLocker(token string, keys string) *Locker {
+	if defRedis == nil {
+		return nil
+	}
 	uk := fmt.Sprint("{lock}", keys)
 	if !defRedis.Locks(fmt.Sprint(token, "::", time.Now().Unix()), uk) {
 		return nil
 	}
 
-	// 加锁成功的 记录一个guid
 	return &Locker{
 		keys: uk,
 		rdb:  defRedis,
@@ -42,5 +52,8 @@ func GetLocker(token string, keys string) *Locker {
 }
 
 func UnLocks(sid string, keys string) bool {
+	if defRedis == nil {
+		return false
+	}
 	return defRedis.UnLocks(sid, keys)
 }

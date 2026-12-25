@@ -27,10 +27,16 @@ func NewMysql() *Mysql {
 }
 
 func (m *Mysql) Init(ctx context.Context, opts ...any) (err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	m.ctx, m.cancel = context.WithCancel(ctx)
-	if len(opts) > 0 {
-		for _, opt := range opts {
-			opt.(Option)(m.options)
+	for _, opt := range opts {
+		switch o := opt.(type) {
+		case Option:
+			o(m.options)
+		case func(*MysqlOption):
+			o(m.options)
 		}
 	}
 
@@ -75,6 +81,7 @@ func (m *Mysql) Init(ctx context.Context, opts ...any) (err error) {
 	}
 
 	if err = sqlDB.Ping(); err != nil {
+		_ = sqlDB.Close()
 		return err
 	}
 

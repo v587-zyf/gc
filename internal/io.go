@@ -18,9 +18,12 @@ func ReadN(reader io.Reader, data []byte) error {
 
 // writes the content to the writer
 func WriteN(writer io.Writer, content []byte) error {
-	_, err := writer.Write(content)
+	n, err := writer.Write(content)
 	if errors.Is(err, os.ErrClosed) {
 		return errors.New("writer closed while writing")
+	}
+	if err == nil && n != len(content) {
+		return io.ErrShortWrite
 	}
 	return err
 }

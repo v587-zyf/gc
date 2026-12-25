@@ -31,9 +31,16 @@ var (
 
 // generates a random byte slice of length n
 func (c *RandomString) Generate(n int) []byte {
+	if n <= 0 {
+		return []byte{}
+	}
 	c.mu.Lock()
 	var b = make([]byte, n, n)
 	var length = len(c.layout)
+	if length == 0 {
+		c.mu.Unlock()
+		return b
+	}
 	for i := 0; i < n; i++ {
 		var idx = c.r.Intn(length)
 		b[i] = c.layout[idx]

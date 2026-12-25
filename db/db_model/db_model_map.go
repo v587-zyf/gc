@@ -3,18 +3,23 @@ package db_model
 import (
 	"context"
 	"database/sql"
+	"sync"
+	"time"
+
 	"github.com/astaxie/beego/orm"
 	"github.com/v587-zyf/gc/enums"
 	"github.com/v587-zyf/gc/iface"
 	"gopkg.in/gorp.v1"
-	"time"
 )
 
 type DBModelMapUnit struct {
 	model  iface.IDBModel
 	initer func(dbMap *gorp.DbMap)
 }
+
 type DBModelMap struct {
+	mu sync.RWMutex
+
 	options *DBModelOption
 
 	modelMap map[string][]DBModelMapUnit
@@ -25,17 +30,40 @@ type DBModelMap struct {
 
 func NewDBModelMap() *DBModelMap {
 	m := &DBModelMap{
-		options: NewDBModelOption(),
+		options:  NewDBModelOption(),
+		modelMap: make(map[string][]DBModelMapUnit),
 	}
 
 	return m
 }
 
 func (dmm *DBModelMap) Init(ctx context.Context, opts ...any) (err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	dmm.mu.Lock()
+	defer dmm.mu.Unlock()
+
+	if dmm.cancel != nil {
+		dmm.cancel()
+	}
 	dmm.ctx, dmm.cancel = context.WithCancel(ctx)
-	if len(opts) > 0 {
-		for _, opt := range opts {
-			opt.(Option)(dmm.options)
+	if dmm.options == nil {
+		dmm.options = NewDBModelOption()
+	}
+	if dmm.options.databases == nil {
+		dmm.options.databases = make(map[string]*DBModelOptionUnit)
+	}
+	if dmm.modelMap == nil {
+		dmm.modelMap = make(map[string][]DBModelMapUnit)
+	}
+	for _, opt := range opts {
+		switch o := opt.(type) {
+		case Option:
+			o(dmm.options)
+		case func(*DBModelOption):
+			o(dmm.options)
 		}
 	}
 
@@ -43,12 +71,18 @@ func (dmm *DBModelMap) Init(ctx context.Context, opts ...any) (err error) {
 }
 
 func (dmm *DBModelMap) Register(dbKey string, model iface.IDBModel, initer func(dbMap *gorp.DbMap)) {
-	mapItems, ok := dmm.modelMap[dbKey]
-	if !ok {
-		mapItems = make([]DBModelMapUnit, 0, 2)
-		dmm.modelMap[dbKey] = mapItems
+	if model == nil {
+		return
 	}
 
+	dmm.mu.Lock()
+	defer dmm.mu.Unlock()
+
+	if dmm.modelMap == nil {
+		dmm.modelMap = make(map[string][]DBModelMapUnit)
+	}
+
+	mapItems := dmm.modelMap[dbKey]
 	for _, mi := range mapItems {
 		if mi.model == model {
 			return
@@ -59,13 +93,27 @@ func (dmm *DBModelMap) Register(dbKey string, model iface.IDBModel, initer func(
 }
 
 func (dmm *DBModelMap) Start() error {
+	dmm.mu.RLock()
+	keys := make([]string, 0, len(dmm.modelMap))
 	for dbKey := range dmm.modelMap {
-		dbInfo, ok := dmm.options.databases[dbKey]
+		keys = append(keys, dbKey)
+	}
+	dbInfos := make(map[string]DBModelOptionUnit, len(dmm.options.databases))
+	for k, v := range dmm.options.databases {
+		if v != nil {
+			dbInfos[k] = *v
+		}
+	}
+	enableDbTrace := dmm.options.enableDbTrace
+	dmm.mu.RUnlock()
+
+	for _, dbKey := range keys {
+		dbInfo, ok := dbInfos[dbKey]
 		if !ok || dbInfo.uri == "" {
 			continue
 		}
 
-		if err := dmm.link(dbKey, dbInfo); err != nil {
+		if err := dmm.link(dbKey, dbInfo, enableDbTrace); err != nil {
 			return err
 		}
 	}
@@ -73,14 +121,14 @@ func (dmm *DBModelMap) Start() error {
 	return nil
 }
 
-func (dmm *DBModelMap) link(dbKey string, dbInfo *DBModelOptionUnit) error {
+func (dmm *DBModelMap) link(dbKey string, dbInfo DBModelOptionUnit, enableDbTrace bool) error {
 	db, err := sql.Open("mysql", dbInfo.uri)
 	if err != nil {
 		return err
 	}
 
-	err = db.Ping()
-	if err != nil {
+	if err = db.Ping(); err != nil {
+		_ = db.Close()
 		return err
 	}
 
@@ -103,19 +151,24 @@ func (dmm *DBModelMap) link(dbKey string, dbInfo *DBModelOptionUnit) error {
 		if maxLifetime <= 0 {
 			maxLifetime = enums.DB_CONN_LIFETIME
 		}
-		db.SetConnMaxLifetime(time.Duration(maxLifetime))
+		db.SetConnMaxLifetime(time.Duration(maxLifetime) * time.Second)
 	}
 
 	dbMap := &gorp.DbMap{Db: db, Dialect: gorp.MySQLDialect{Engine: "InnoDB", Encoding: "UTF8"}}
-	if dmm.options.enableDbTrace {
+	if enableDbTrace {
 		dbMap.TraceOn("[gorp]", &DbLogger{})
 	}
 
-	mapItems, ok := dmm.modelMap[dbKey]
-	if ok {
-		for _, mi := range mapItems {
-			mi.model.SetDbMap(dbMap)
-			mi.model.SetDb(db)
+	dmm.mu.RLock()
+	mapItems := append([]DBModelMapUnit(nil), dmm.modelMap[dbKey]...)
+	dmm.mu.RUnlock()
+	for _, mi := range mapItems {
+		if mi.model == nil {
+			continue
+		}
+		mi.model.SetDbMap(dbMap)
+		mi.model.SetDb(db)
+		if mi.initer != nil {
 			mi.initer(dbMap)
 		}
 	}

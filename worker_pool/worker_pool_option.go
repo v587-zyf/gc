@@ -2,6 +2,7 @@ package worker_pool
 
 type WorkerPoolOption struct {
 	maxCount int
+	minCount int
 
 	errHandler func(args ...any)
 }
@@ -17,6 +18,13 @@ func WithMaxCount(maxCount int) Option {
 		o.maxCount = maxCount
 	}
 }
+
+func WithMinCount(minCount int) Option {
+	return func(o *WorkerPoolOption) {
+		o.minCount = minCount
+	}
+}
+
 func WithErrHandler(errHandler func(args ...any)) Option {
 	return func(o *WorkerPoolOption) {
 		o.errHandler = errHandler

@@ -21,26 +21,26 @@ func GetLocalIp() (net.IP, error) {
 }
 
 func GetIpAddress(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
 	forwardedFor := r.Header.Get("X-Forwarded-For")
 	if forwardedFor != "" {
-		// X-Forwarded-For is potentially a list of addresses separated with ","
-		parts := strings.Split(forwardedFor, ",")
-		for _, part := range parts {
-			ip := strings.TrimSpace(part)
-			if ip != "" {
+		for _, part := range strings.Split(forwardedFor, ",") {
+			if ip := strings.TrimSpace(part); ip != "" {
 				return ip
 			}
 		}
 	}
-	ip := r.Header.Get("X-Real-Ip")
-	if ip != "" {
+	if ip := strings.TrimSpace(r.Header.Get("X-Real-Ip")); ip != "" {
 		return ip
 	}
-	index := strings.LastIndex(r.RemoteAddr, ":")
-	if index < 0 {
-		return r.RemoteAddr
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err == nil {
+		return host
 	}
-	return r.RemoteAddr[:index]
+	// RemoteAddr 可能不带端口（测试或 IPC 场景）。
+	return strings.Trim(r.RemoteAddr, "[]")
 }
 
 func IsIPv6(ipStr string) bool {
@@ -51,8 +51,7 @@ func IsIPv6(ipStr string) bool {
 	return ip.To4() == nil
 }
 
-// GetAddrFromURL 根据URL获取网络连接地址
-// Get the network connection address based on the URL
+// GetAddrFromURL 根据 URL 获取网络连接地址。
 func GetAddrFromURL(URL *url.URL, tlsEnabled bool) string {
 	port := SelectValue(URL.Port() == "", SelectValue(tlsEnabled, "443", "80"), URL.Port())
 	hostname := URL.Hostname()
@@ -66,25 +65,29 @@ func GetAddrFromURL(URL *url.URL, tlsEnabled bool) string {
 }
 
 func GetHttpIP(r *http.Request) (string, error) {
-	ip := r.Header.Get("X-Real-IP")
-	if net.ParseIP(ip) != nil {
+	if r == nil {
+		return "", errors.New("nil request")
+	}
+	if ip := strings.TrimSpace(r.Header.Get("X-Real-IP")); net.ParseIP(ip) != nil {
 		return ip, nil
 	}
 
-	ip = r.Header.Get("X-Forward-For")
+	ip := r.Header.Get("X-Forwarded-For")
+	if ip == "" {
+		ip = r.Header.Get("X-Forward-For")
+	}
 	for _, i := range strings.Split(ip, ",") {
-		if net.ParseIP(i) != nil {
-			return i, nil
+		if candidate := strings.TrimSpace(i); net.ParseIP(candidate) != nil {
+			return candidate, nil
 		}
 	}
 
-	ip, _, err := net.SplitHostPort(r.RemoteAddr)
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return "", err
+		host = strings.Trim(r.RemoteAddr, "[]")
 	}
-
-	if net.ParseIP(ip) != nil {
-		return ip, nil
+	if net.ParseIP(host) != nil {
+		return host, nil
 	}
 
 	return "", errors.New("no valid ip found")

@@ -45,7 +45,14 @@ func MethodExists(in any, method string) (reflect.Value, bool) {
 
 // MaskXOR 计算掩码
 func MaskXOR(b []byte, key []byte) {
-	var maskKey = binary.LittleEndian.Uint32(key)
+	if len(key) == 0 {
+		return
+	}
+	var kb [4]byte
+	for i := range kb {
+		kb[i] = key[i%len(key)]
+	}
+	var maskKey = binary.LittleEndian.Uint32(kb[:])
 	var key64 = uint64(maskKey)<<32 + uint64(maskKey)
 
 	for len(b) >= 64 {
@@ -77,7 +84,7 @@ func MaskXOR(b []byte, key []byte) {
 	var n = len(b)
 	for i := 0; i < n; i++ {
 		idx := i & 3
-		b[i] ^= key[idx]
+		b[i] ^= kb[idx]
 	}
 }
 

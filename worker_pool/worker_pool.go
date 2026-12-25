@@ -3,14 +3,14 @@ package worker_pool
 import (
 	"context"
 	"errors"
-	"github.com/v587-zyf/gc/errcode"
-	"github.com/v587-zyf/gc/iface"
-	"github.com/v587-zyf/gc/log"
-	"kernel/tools"
 	"runtime"
 	"sync"
 	"time"
 
+	"github.com/v587-zyf/gc/errcode"
+	"github.com/v587-zyf/gc/iface"
+	"github.com/v587-zyf/gc/log"
+	"github.com/v587-zyf/gc/utils"
 	"go.uber.org/zap"
 )
 
@@ -53,40 +53,53 @@ func NewWorkerPool() *WorkerPool {
 }
 
 func (p *WorkerPool) Init(ctx context.Context, opts ...any) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	p.ctx, p.cancel = context.WithCancel(ctx)
 	if len(opts) > 0 {
 		for _, opt := range opts {
-			opt.(Option)(p.options)
+			switch o := opt.(type) {
+			case Option:
+				o(p.options)
+			case func(*WorkerPoolOption):
+				o(p.options)
+			}
 		}
 	}
 
-	if p.options.maxCount != 0 {
+	if p.options.maxCount > 0 {
 		p.maxWorkerCnt = p.options.maxCount
+	}
+	if p.options.minCount > 0 && p.options.minCount <= p.maxWorkerCnt {
+		p.minWorkerCnt = p.options.minCount
+	}
+	if p.maxWorkerCnt <= 0 {
+		p.maxWorkerCnt = 1
+	}
+	if p.minWorkerCnt > p.maxWorkerCnt {
+		p.minWorkerCnt = p.maxWorkerCnt
 	}
 
 	return nil
 }
 
 var workerCap = func() int {
-	// Use blocking workerChan if GOMAXPROCS=1.
-	// This immediately switches Serve to WorkerFunc, which results
-	// in higher performance (under go1.5 at least).
 	if runtime.GOMAXPROCS(0) == 1 {
 		return 0
 	}
-
-	// Use non-blocking workerChan if GOMAXPROCS>1,
-	// since otherwise the Serve caller (Acceptor) may lag accepting
-	// new connections if WorkerFunc is CPU-bound.
 	return 1
 }()
 
 func (p *WorkerPool) Start() {
 	p.once.Do(func() {
+		p.mu.Lock()
 		p.stopCh = make(chan struct{})
 		p.mustStop = false
+		stopCh := p.stopCh
+		p.mu.Unlock()
 
-		go tools.GoSafe("work_pool loop", func() {
+		utils.GoSafe("work_pool loop", func() {
 			timer := time.NewTicker(10 * time.Second)
 			defer timer.Stop()
 
@@ -94,15 +107,11 @@ func (p *WorkerPool) Start() {
 		LOOP:
 			for {
 				select {
-				case <-p.stopCh:
+				case <-stopCh:
 					break LOOP
 				case <-timer.C:
 					p.clean(&scratch)
 				}
-			}
-
-			for len(timer.C) > 0 {
-				<-timer.C
 			}
 		})
 	})
@@ -137,9 +146,20 @@ func (p *WorkerPool) GetCtx() context.Context {
 	return p.ctx
 }
 
+func (p *WorkerPool) contextOrBackground() context.Context {
+	if p.ctx != nil {
+		return p.ctx
+	}
+	return context.Background()
+}
+
 func (p *WorkerPool) Assign(task iface.ITask) error {
+	if task == nil {
+		return errors.New("work_pool nil task")
+	}
+	ctx := p.contextOrBackground()
 	select {
-	case <-p.ctx.Done():
+	case <-ctx.Done():
 		log.Warn("WorkPool Assign failed due to context done", zap.Any("task", task))
 		return errors.New("work_pool stopped")
 	default:
@@ -155,7 +175,11 @@ func (p *WorkerPool) Assign(task iface.ITask) error {
 	select {
 	case w.task <- task:
 		return nil
-	case <-p.ctx.Done():
+	case <-ctx.Done():
+		select {
+		case w.task <- nil:
+		default:
+		}
 		log.Warn("WorkPool Assign failed during send", zap.Any("task", task))
 		return errors.New("work_pool stopped")
 	}
@@ -172,11 +196,10 @@ func (p *WorkerPool) clean(scratch *[]*worker) {
 		return
 	}
 
-	// Use binary-search algorithm to find out the index of the least recently worker which can be cleaned up.
 	l, r, mid := 0, n-1, 0
 	for l <= r {
 		mid = (l + r) / 2
-		if criticalTime.After(p.ready[mid].lastUseTime) {
+		if !p.ready[mid].lastUseTime.After(criticalTime) {
 			l = mid + 1
 		} else {
 			r = mid - 1
@@ -184,6 +207,14 @@ func (p *WorkerPool) clean(scratch *[]*worker) {
 	}
 	i := r
 	if i == -1 {
+		p.mu.Unlock()
+		return
+	}
+	// 最多清理到 minWorkerCnt。
+	if maxClean := n - p.minWorkerCnt; i+1 > maxClean {
+		i = maxClean - 1
+	}
+	if i < 0 {
 		p.mu.Unlock()
 		return
 	}
@@ -196,16 +227,11 @@ func (p *WorkerPool) clean(scratch *[]*worker) {
 	p.ready = ready[:m]
 	p.mu.Unlock()
 
-	// Notify obsolete workers to stop.
-	// This notification must be outside the wp.lock, since ch.ch
-	// may be blocking and may consume a lot of time if many workers
-	// are located on non-local CPUs.
 	tmp := *scratch
 	for i := range tmp {
 		tmp[i].task <- nil
 		tmp[i] = nil
 	}
-	//log.Info("tmp clean", zap.Int("len", len(tmp)))
 }
 
 func (p *WorkerPool) getWorker() *worker {
@@ -232,7 +258,7 @@ func (p *WorkerPool) getWorker() *worker {
 		return nil
 	}
 
-	go tools.GoSafe("work_pool get work", func() {
+	utils.GoSafe("work_pool get work", func() {
 		defer func() {
 			p.mu.Lock()
 			p.curWorkerCnt--
@@ -255,4 +281,12 @@ func (p *WorkerPool) release(w *worker) bool {
 	p.ready = append(p.ready, w)
 	p.mu.Unlock()
 	return true
+}
+
+func (p *WorkerPool) handleErr(scope string, r any, stack []byte) {
+	if p.options.errHandler != nil {
+		p.options.errHandler(scope, r, string(stack))
+		return
+	}
+	log.Error(scope, zap.Any("panic", r), zap.ByteString("stack", stack))
 }

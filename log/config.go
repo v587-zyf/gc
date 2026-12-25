@@ -51,23 +51,19 @@ var DefaultFileEncoderConfig = zapcore.EncoderConfig{
 }
 
 func defaultEncodeLevel(l zapcore.Level, enc zapcore.PrimitiveArrayEncoder) {
-	str, ok := levelToCapitalColorStrings[l]
-	if !ok {
-		str = Red.Add(fmt.Sprintf("[LEVEL(%d)]", l))
-		levelToCapitalColorStrings[l] = str
+	if str, ok := levelToCapitalColorStrings[l]; ok {
+		enc.AppendString(str)
+		return
 	}
-
-	enc.AppendString(str)
+	enc.AppendString(Red.Add(fmt.Sprintf("[LEVEL(%d)]", l)))
 }
 
 func fileEncodeLevel(l zapcore.Level, enc zapcore.PrimitiveArrayEncoder) {
-	str, ok := levelToCapitalStrings[l]
-	if !ok {
-		str = fmt.Sprintf("[LEVEL(%d)]", l)
-		levelToCapitalColorStrings[l] = str
+	if str, ok := levelToCapitalStrings[l]; ok {
+		enc.AppendString(str)
+		return
 	}
-
-	enc.AppendString(str)
+	enc.AppendString(fmt.Sprintf("LEVEL(%d)", l))
 }
 
 var levelToCapitalColorStrings = map[zapcore.Level]string{

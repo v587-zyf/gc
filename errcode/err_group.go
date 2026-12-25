@@ -2,10 +2,13 @@ package errcode
 
 import (
 	"fmt"
+	"sync"
+
 	"github.com/v587-zyf/gc/enums"
 )
 
 var (
+	errMu       sync.RWMutex
 	language    = enums.DEFAULT_LANGUAGE
 	defaultErrs = make(ErrGroup)
 )
@@ -14,7 +17,15 @@ type ErrCode int32
 type ErrGroup map[ErrCode]map[enums.LANGUAGE]string
 
 func SetLanguage(lang enums.LANGUAGE) {
+	errMu.Lock()
 	language = lang
+	errMu.Unlock()
+}
+
+func currentLanguage() enums.LANGUAGE {
+	errMu.RLock()
+	defer errMu.RUnlock()
+	return language
 }
 
 type CodeLang struct {
@@ -34,29 +45,46 @@ func CreateErrCode(code int32, args ...CodeLang) ErrCode {
 		panic("create err code must have at least one language")
 	}
 
+	errMu.Lock()
+	defer errMu.Unlock()
+
 	errCode := ErrCode(code)
-	_, ok := defaultErrs[errCode]
+	msgs, ok := defaultErrs[errCode]
 	if !ok {
-		defaultErrs[errCode] = make(map[enums.LANGUAGE]string)
+		msgs = make(map[enums.LANGUAGE]string)
+		defaultErrs[errCode] = msgs
 	}
 
 	for _, arg := range args {
-		if _, ok = defaultErrs[errCode][arg.lang]; ok {
+		if _, ok := msgs[arg.lang]; ok {
 			msg := fmt.Sprintf("duplicate create err code, code:%d msg:%s lang:%s", code, arg.desc, arg.lang)
 			panic(msg)
 		}
-		defaultErrs[errCode][arg.lang] = arg.desc
+		msgs[arg.lang] = arg.desc
 	}
 
 	return errCode
 }
 
+// Error 返回当前语言描述；当前语言缺失时回退到英文，再退化到任意已有语言。
 func (code ErrCode) Error() string {
-	if v, ok := defaultErrs[code][language]; !ok {
+	errMu.RLock()
+	defer errMu.RUnlock()
+
+	msgs, ok := defaultErrs[code]
+	if !ok {
 		return fmt.Sprintf("UNKNOW_ERR_CODE[%d]", code)
-	} else {
+	}
+	if v, ok := msgs[language]; ok {
 		return v
 	}
+	if v, ok := msgs[enums.LANG_EN]; ok {
+		return v
+	}
+	for _, v := range msgs {
+		return v
+	}
+	return fmt.Sprintf("UNKNOW_ERR_CODE[%d]", code)
 }
 
 func (code ErrCode) Int() int {

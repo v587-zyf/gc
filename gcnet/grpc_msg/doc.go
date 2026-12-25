@@ -17,10 +17,16 @@ func InitGrpcMsg(ctx context.Context, opts ...any) (err error) {
 }
 
 func SendToMsg(msg iface.IProtoMessage) {
+	if defGrpcMsg == nil {
+		return
+	}
 	defGrpcMsg.SendToMsg(msg)
 }
 
 func GetMsg() <-chan iface.IProtoMessage {
+	if defGrpcMsg == nil {
+		return nil
+	}
 	return defGrpcMsg.GetMsg()
 }
 

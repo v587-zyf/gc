@@ -1,10 +1,10 @@
-package http_server
+﻿package http_server
 
 import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
-	"kernel/tools"
+	"github.com/v587-zyf/gc/utils"
 	"net"
 	"sync"
 	"time"
@@ -55,11 +55,17 @@ func NewHttpServer() *HttpServer {
 }
 
 func (s *HttpServer) Init(ctx context.Context, opts ...any) (err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	s.ctx, s.cancel = context.WithCancel(ctx)
 
-	if len(opts) > 0 {
-		for _, opt := range opts {
-			opt.(Option)(s.options)
+	for _, opt := range opts {
+		switch o := opt.(type) {
+		case Option:
+			o(s.options)
+		case func(*HttpOption):
+			o(s.options)
 		}
 	}
 
@@ -78,7 +84,7 @@ func (s *HttpServer) Init(ctx context.Context, opts ...any) (err error) {
 		err = s.InitHttp()
 	}
 
-	return nil
+	return err
 }
 
 func (s *HttpServer) InitHttp() (err error) {
@@ -119,9 +125,15 @@ func (s *HttpServer) GetApp() *fiber.App {
 }
 
 func (s *HttpServer) Start() {
+	if s.ln == nil {
+		log.Error("http_server listener not initialized")
+		return
+	}
 	s.wg.Add(1)
 
-	go tools.GoSafe("http_server start listener", func() {
+	utils.GoSafe("http_server start listener", func() {
+		defer s.wg.Done()
+
 		err := s.app.Listener(s.ln)
 		if err != nil {
 			log.Error("httpserver stopped", zap.Error(err))
@@ -129,13 +141,24 @@ func (s *HttpServer) Start() {
 			log.Info("httpserver stopped")
 		}
 
-		s.wg.Done()
 	})
 
 	return
 }
 
-func (s *HttpServer) Stop() {}
+// Stop 关闭监听并等待服务退出，可重复调用。
+func (s *HttpServer) Stop() {
+	if s.cancel != nil {
+		s.cancel()
+	}
+	if s.app != nil {
+		_ = s.app.Shutdown()
+	}
+	if s.ln != nil {
+		_ = s.ln.Close()
+	}
+	s.wg.Wait()
+}
 
 func (s *HttpServer) Wait() error {
 	s.wg.Wait()

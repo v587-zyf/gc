@@ -10,8 +10,7 @@ import (
 	"github.com/v587-zyf/gc/iface"
 	"github.com/v587-zyf/gc/log"
 	"go.uber.org/zap"
-	"io"
-	"kernel/tools"
+	"github.com/v587-zyf/gc/utils"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -88,19 +87,16 @@ func (t *TableDb) load(path string, dat string) error {
 
 	if change {
 		t.Ver = time.Now().Format("060102150405")
-		t.genDat(datFile)
+		if err = t.genDat(datFile); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
 func (t *TableDb) loadDat(dat string) error {
-	//now := time.Now()
-	//defer func() {
-	//	fmt.Println("loadGod use time", time.Since(now).Seconds())
-	//}()
-
 	f, err := os.Open(dat)
-	if err != nil && err != io.EOF {
+	if err != nil {
 		return err
 	}
 	defer f.Close()
@@ -117,6 +113,7 @@ func (t *TableDb) loadExcel(baseDir string) (bool, error) {
 	//}()
 
 	var wg sync.WaitGroup
+	var errMu sync.Mutex
 	var loadErr error
 	var num int
 	for _, v := range t.FileInfos {
@@ -128,20 +125,24 @@ func (t *TableDb) loadExcel(baseDir string) (bool, error) {
 		}
 		fModT := fInfo.ModTime().UnixNano()
 		if t.FileModTime[v.FileName] == fModT {
-			//fmt.Printf("文件 %v 未修改!\n", fileInfos[i].FileName)
 			continue
 		}
 		t.FileModTime[v.FileName] = fModT
 		num++
 
 		wg.Add(1)
-		go tools.GoSafe("tabledb load file", func() {
-			if err = t.loadFile(fName, v.SheetInfos); err != nil {
-				log.Error("load err", zap.String("fileName", v.FileName), zap.Error(err))
-				loadErr = err
+		fileName := fName
+		sheetInfos := v.SheetInfos
+		utils.GoSafe("tabledb load file", func() {
+			defer wg.Done()
+			if err := t.loadFile(fileName, sheetInfos); err != nil {
+				log.Error("load err", zap.String("fileName", fileName), zap.Error(err))
+				errMu.Lock()
+				if loadErr == nil {
+					loadErr = err
+				}
+				errMu.Unlock()
 			}
-			//fmt.Printf("加载完成: %v\n", fileInfos[index].FileName)
-			wg.Done()
 		})
 	}
 
@@ -149,11 +150,9 @@ func (t *TableDb) loadExcel(baseDir string) (bool, error) {
 	if loadErr != nil {
 		return false, loadErr
 	}
-	//fmt.Printf("共加载: %v 个文件", num)
 	if num == 0 {
 		return false, nil
 	}
-	//fmt.Println("All TableDb rem cal is ok")
 	return true, loadErr
 }
 
@@ -176,7 +175,10 @@ func (t *TableDb) genDat(dat string) error {
 		return err
 	}
 
-	return w.Flush()
+	if err = w.Flush(); err != nil {
+		return err
+	}
+	return f.Sync()
 }
 
 func (t *TableDb) GetConf() any {
@@ -193,7 +195,17 @@ func (t *TableDb) loadFile(filename string, sheetInfos []SheetInfo) error {
 		if !ok {
 			return fmt.Errorf("no %s sheet found", sheetInfo.SheetName)
 		}
-		objPropType := reflect.New(reflect.TypeOf(sheetInfo.ObjPropType)).Interface()
+		propType := reflect.TypeOf(sheetInfo.ObjPropType)
+		if propType == nil {
+			return fmt.Errorf("sheet %s obj type is nil", sheetInfo.SheetName)
+		}
+		if propType.Kind() == reflect.Ptr {
+			return fmt.Errorf("sheet %s obj type must be struct not pointer", sheetInfo.SheetName)
+		}
+		if sheetInfo.Initer == nil {
+			return fmt.Errorf("sheet %s initer is nil", sheetInfo.SheetName)
+		}
+		objPropType := reflect.New(propType).Interface()
 
 		objs, err := ReadXlsxSheet(sheet, objPropType, 0, 2, nil)
 		if err != nil {
@@ -221,11 +233,17 @@ func InitError(code int32, codeLang ...errcode.CodeLang) errcode.ErrCode {
 //}
 
 func LoadGlobalConf(tableDb iface.ITableDb, objs []any) error {
+	if tableDb == nil {
+		return errors.New("tabledb is nil")
+	}
 	tableConfs := make(map[string]*GlobalBaseCfg)
 	for _, obj := range objs {
-		game := obj.(*GlobalBaseCfg)
+		game, ok := obj.(*GlobalBaseCfg)
+		if !ok || game == nil {
+			return fmt.Errorf("global conf item must be *GlobalBaseCfg, got %T", obj)
+		}
 		if _, ok := tableConfs[game.Name]; ok {
-			return errors.New(fmt.Sprintf("tableconf key:%d namd:%s 重复了", game.Id, game.Name))
+			return fmt.Errorf("tableconf key:%d namd:%s 重复了", game.Id, game.Name)
 		}
 		tableConfs[game.Name] = game
 	}

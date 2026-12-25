@@ -3,15 +3,15 @@ package tdb
 import c "github.com/v587-zyf/gc/tabledb"
 
 var fileInfos = []c.FileInfo{
-	{"globals.xlsx", []c.SheetInfo{
-		{"global", c.LoadGlobalConf, c.GlobalBaseCfg{}},
+	{FileName: "globals.xlsx", SheetInfos: []c.SheetInfo{
+		{SheetName: "global", Initer: c.LoadGlobalConf, ObjPropType: c.GlobalBaseCfg{}},
 	}},
-	
-	{"chapter.xlsx", []c.SheetInfo{
-			{SheetName: "chapter", Initer: c.MapLoader("ChapterChapterCfgs", "Id"), ObjPropType: ChapterChapterCfg{}},
+
+	{FileName: "chapter.xlsx", SheetInfos: []c.SheetInfo{
+		{SheetName: "chapter", Initer: c.MapLoader("ChapterChapterCfgs", "Id"), ObjPropType: ChapterChapterCfg{}},
 	}},
-	{"item.xlsx", []c.SheetInfo{
-			{SheetName: "item", Initer: c.MapLoader("ItemItemCfgs", "Id"), ObjPropType: ItemItemCfg{}},
+	{FileName: "item.xlsx", SheetInfos: []c.SheetInfo{
+		{SheetName: "item", Initer: c.MapLoader("ItemItemCfgs", "Id"), ObjPropType: ItemItemCfg{}},
 	}},
 }
 

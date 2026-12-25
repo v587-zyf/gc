@@ -6,7 +6,8 @@ import (
 )
 
 const (
-	DEF_SIZE = 1024 * 1024 * 5
+	// DEF_SIZE 默认消息队列缓冲大小（约 1024*5 个消息，避免预分配过大内存）。
+	DEF_SIZE = 1024 * 5
 )
 
 type GrpcMsg struct {
@@ -27,13 +28,25 @@ func NewGrpcMsg() *GrpcMsg {
 }
 
 func (g *GrpcMsg) Init(ctx context.Context, option ...any) (err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if g.cancel != nil {
+		g.cancel()
+	}
+	g.options = NewGrpcOption()
 	g.ctx, g.cancel = context.WithCancel(ctx)
 
 	for _, opt := range option {
-		opt.(Option)(g.options)
+		switch o := opt.(type) {
+		case Option:
+			o(g.options)
+		case func(*GrpcOption):
+			o(g.options)
+		}
 	}
 
-	if g.options.size != 0 {
+	if g.options.size > 0 {
 		g.msgCh = make(chan iface.IProtoMessage, g.options.size)
 	} else {
 		g.msgCh = make(chan iface.IProtoMessage, DEF_SIZE)
@@ -43,7 +56,17 @@ func (g *GrpcMsg) Init(ctx context.Context, option ...any) (err error) {
 }
 
 func (g *GrpcMsg) SendToMsg(msg iface.IProtoMessage) {
-	g.msgCh <- msg
+	if g.msgCh == nil {
+		return
+	}
+	if g.ctx == nil {
+		g.msgCh <- msg
+		return
+	}
+	select {
+	case g.msgCh <- msg:
+	case <-g.ctx.Done():
+	}
 }
 
 //func (g *GrpcMsg) Send2User(userID uint64, msgID int32, msg iface.IProtoMessage) {

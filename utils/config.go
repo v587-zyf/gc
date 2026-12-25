@@ -2,12 +2,13 @@ package utils
 
 import (
 	"fmt"
-	"github.com/spf13/viper"
 	"os"
 	"path"
 	"reflect"
 	"strconv"
 	"strings"
+
+	"github.com/spf13/viper"
 )
 
 func LoadConf(fileName string, rawVal interface{}) error {
@@ -15,23 +16,17 @@ func LoadConf(fileName string, rawVal interface{}) error {
 	suffix := path.Ext(pathName)
 
 	if len(suffix) <= 1 {
-		// return errcode.ERR_FILE_NAME_INVALID
 		return fmt.Errorf("err: filename invalid, %s", fileName)
 	}
-	viper.SetConfigType(suffix[1:])
 
-	viper.SetConfigFile(fileName)
+	v := viper.New()
+	v.SetConfigType(suffix[1:])
+	v.SetConfigFile(fileName)
 
-	err := viper.ReadInConfig()
-	if err != nil {
+	if err := v.ReadInConfig(); err != nil {
 		return err
 	}
-	err = viper.Unmarshal(&rawVal)
-	if err != nil {
-		return err
-	}
-
-	return nil
+	return v.Unmarshal(rawVal)
 }
 
 func Load(configVal interface{}, path string, fileName ...string) error {
@@ -44,8 +39,7 @@ func Load(configVal interface{}, path string, fileName ...string) error {
 	}
 
 	// load from config file
-	err := LoadConf(configFileName, configVal)
-	if err != nil {
+	if err := LoadConf(configFileName, configVal); err != nil {
 		return err
 	}
 
@@ -53,11 +47,13 @@ func Load(configVal interface{}, path string, fileName ...string) error {
 	reflectT := reflect.TypeOf(configVal)
 	reflectV := reflect.ValueOf(configVal)
 
-	if reflectT.Kind() == reflect.Ptr {
-		reflectT = reflectT.Elem()
+	if reflectT == nil || reflectV.Kind() != reflect.Ptr || reflectV.IsNil() {
+		return nil
 	}
-	if reflectV.Kind() == reflect.Ptr {
-		reflectV = reflectV.Elem()
+	reflectT = reflectT.Elem()
+	reflectV = reflectV.Elem()
+	if reflectT.Kind() != reflect.Struct {
+		return nil
 	}
 
 	for i := 0; i < reflectT.NumField(); i++ {
@@ -75,32 +71,25 @@ func Load(configVal interface{}, path string, fileName ...string) error {
 			continue
 		}
 
-		if v.Kind() == reflect.String {
+		switch v.Kind() {
+		case reflect.String:
 			v.SetString(envValue)
-		} else if v.Kind() >= reflect.Int && v.Kind() <= reflect.Int64 {
-			tmpV, err := strconv.ParseInt(envValue, 10, 64)
-			if err != nil {
-				continue
+		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+			if tmpV, err := strconv.ParseInt(envValue, 10, 64); err == nil {
+				v.SetInt(tmpV)
 			}
-			v.SetInt(tmpV)
-		} else if v.Kind() >= reflect.Uint && v.Kind() <= reflect.Uint64 {
-			tmpV, err := strconv.ParseUint(envValue, 10, 64)
-			if err != nil {
-				continue
+		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+			if tmpV, err := strconv.ParseUint(envValue, 10, 64); err == nil {
+				v.SetUint(tmpV)
 			}
-			v.SetUint(tmpV)
-		} else if v.Kind() == reflect.Bool {
-			tmpV, err := strconv.ParseBool(envValue)
-			if err != nil {
-				continue
+		case reflect.Bool:
+			if tmpV, err := strconv.ParseBool(envValue); err == nil {
+				v.SetBool(tmpV)
 			}
-			v.SetBool(tmpV)
-		} else if v.Kind() == reflect.Float32 && v.Kind() == reflect.Float64 {
-			tmpV, err := strconv.ParseFloat(envValue, 64)
-			if err != nil {
-				continue
+		case reflect.Float32, reflect.Float64:
+			if tmpV, err := strconv.ParseFloat(envValue, 64); err == nil {
+				v.SetFloat(tmpV)
 			}
-			v.SetFloat(tmpV)
 		}
 	}
 

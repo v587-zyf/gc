@@ -5,8 +5,8 @@ import (
 )
 
 const (
-	DefaultMaxSize    = 300 * 1024 * 1024
-	DefaultMaxAge     = 90
+	DefaultMaxSize    = 100 // MB
+	DefaultMaxAge     = 90  // days
 	DefaultMaxBackups = 999
 
 	DefaultInfoFileName  = "%s/info-%d-%d-%d.log"

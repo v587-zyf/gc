@@ -3,19 +3,28 @@ package utils
 import (
 	"bytes"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
-	"github.com/v587-zyf/gc/log"
-	"go.uber.org/zap"
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
+
+	"github.com/v587-zyf/gc/log"
+	"go.uber.org/zap"
 )
 
-func HttpPost(urls string, params map[string]string) ([]byte, error) {
-	if !strings.Contains(urls, "http") {
-		urls = "http://" + urls
+// ensureURLScheme 补齐缺失的 scheme；已带合法 scheme 的原样返回。
+func ensureURLScheme(raw, defaultScheme string) string {
+	if strings.Contains(raw, "://") {
+		return raw
 	}
+	return defaultScheme + "://" + raw
+}
+
+func HttpPost(urls string, params map[string]string) ([]byte, error) {
+	urls = ensureURLScheme(urls, "http")
 
 	values, err := json.Marshal(params)
 	if err != nil {
@@ -23,7 +32,7 @@ func HttpPost(urls string, params map[string]string) ([]byte, error) {
 		return nil, err
 	}
 	resp, err := http.Post(urls,
-		"application/x-www-form-urlencoded",
+		"application/json",
 		strings.NewReader(string(values)))
 	if err != nil {
 		log.Error("post err", zap.Error(err))
@@ -41,16 +50,16 @@ func HttpPost(urls string, params map[string]string) ([]byte, error) {
 }
 
 func HttpGet(urls string, params url.Values) ([]byte, error) {
-	if !strings.Contains(urls, "http") {
-		urls = "http://" + urls
-	}
+	urls = ensureURLScheme(urls, "http")
 
 	parseURL, err := url.Parse(urls)
 	if err != nil {
 		log.Error("url parse err", zap.Error(err))
 		return nil, err
 	}
-	parseURL.RawQuery = params.Encode()
+	if params != nil {
+		parseURL.RawQuery = params.Encode()
+	}
 
 	resp, err := http.Get(parseURL.String())
 	if err != nil {
@@ -68,11 +77,9 @@ func HttpGet(urls string, params url.Values) ([]byte, error) {
 	return body, nil
 }
 
-// PostForm 发送http post请求数据为form
+// PostForm 以 form 表单提交 http post。
 func PostForm(urls string, data url.Values) ([]byte, error) {
-	if !strings.Contains(urls, "http") {
-		urls = "http://" + urls
-	}
+	urls = ensureURLScheme(urls, "http")
 
 	resp, err := http.PostForm(urls, data)
 	if err != nil {
@@ -89,9 +96,7 @@ func PostForm(urls string, data url.Values) ([]byte, error) {
 }
 
 func PostJson(urls string, data []byte) ([]byte, error) {
-	if !strings.Contains(urls, "http") {
-		urls = "https://" + urls
-	}
+	urls = ensureURLScheme(urls, "https")
 
 	var client = http.DefaultClient
 
@@ -115,16 +120,27 @@ func PostJson(urls string, data []byte) ([]byte, error) {
 }
 
 func PostJsonDiyClient(urls string, data []byte, caAddr string) ([]byte, error) {
-	if !strings.Contains(urls, "http") {
-		urls = "https://" + urls
+	urls = ensureURLScheme(urls, "https")
+
+	tlsConfig := &tls.Config{}
+	if caAddr != "" {
+		caCert, err := os.ReadFile(caAddr)
+		if err != nil {
+			return nil, err
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(caCert) {
+			return nil, &x509.UnknownAuthorityError{}
+		}
+		tlsConfig.RootCAs = pool
+	} else {
+		// 未提供 CA 时保持原行为：跳过服务端证书校验。
+		tlsConfig.InsecureSkipVerify = true
 	}
 
-	// 创建一个新的http.Client实例
 	client := &http.Client{
 		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{
-				InsecureSkipVerify: true, // 跳过证书验证
-			},
+			TLSClientConfig: tlsConfig,
 		},
 	}
 
